@@ -149,9 +149,9 @@ function checkBoat(input: BoatInput): BoatInput {
   return input;
 }
 
-function book({ boatId, startsAt, endsAt, expectedCents }: { boatId: number; startsAt: Date | string; endsAt: Date | string; expectedCents: number }) {
-  const renterId = me();
-  const b = boatById(boatId);
+interface Times { startsAt: Date | string; endsAt: Date | string; expectedCents: number }
+/** Samat säännöt uudelle varaukselle ja ajan vaihdolle. */
+function checkTime(b: DBoat, renterId: number, { startsAt, endsAt, expectedCents }: Times) {
   const [from, to] = [new Date(startsAt).getTime(), new Date(endsAt).getTime()];
   if (b.ownerId === renterId) fail(400, 'Et voi vuokrata omaa venettäsi.');
   if (!b.listed || !b.lock) fail(404, 'Vene ei ole enää vuokrattavana.');
@@ -164,7 +164,12 @@ function book({ boatId, startsAt, endsAt, expectedCents }: { boatId: number; sta
   const { status } = publicBoat(b, from, to);
   if (status === 'unavailable') fail(409, 'Venettä ei voi juuri nyt varata.');
   if (status === 'rented') fail(409, 'Vene on jo varattu tuolle ajalle.');
-  const k: DBooking = { id: state.nextId++, boatId, renterId, from, to, cents, status: 'confirmed', returnedAt: null, track: [] };
+  return { from, to, cents };
+}
+
+function book({ boatId, ...times }: Times & { boatId: number }) {
+  const renterId = me();
+  const k: DBooking = { id: state.nextId++, boatId, renterId, ...checkTime(boatById(boatId), renterId, times), status: 'confirmed', returnedAt: null, track: [] };
   state.bookings.push(k);
   return { booking: bookingView(k) };
 }
@@ -197,6 +202,11 @@ function act(k: DBooking, what: string, body: any) {
     clear(b.id, ['outside', 'late']);
     if (away > MOVED_RADIUS_M) raise(b.id, null, 'moved');
     sims.delete(b.id);
+  } else if (what === 'change') {
+    mustBe('confirmed', 'Vain alkamattoman varauksen aikaa voi vaihtaa.');
+    // Oma vanha aika ei saa estää uutta.
+    k.status = 'cancelled';
+    try { Object.assign(k, checkTime(b, k.renterId, body)); } finally { k.status = 'confirmed'; }
   } else if (what === 'cancel') {
     mustBe('confirmed', 'Vain alkamattoman varauksen voi perua.');
     k.status = 'cancelled';
@@ -231,6 +241,13 @@ const routes: [method: string, path: RegExp, handler: Handler][] = [
     const index = PEOPLE.findIndex(([email]) => email === body.email);
     if (index !== RENTER && index !== OWNER) fail(401, 'Valitse jompikumpi demotili.');
     state.userId = index + 1;
+    return { user: user() };
+  }],
+  // Omistajan näkymä avautuu sille, jonka vene Veeralla on tai oli viimeksi. Muuten hälytys jäisi näkemättä.
+  ['POST', /^\/demo\/owner$/, () => {
+    const recent = state.bookings.filter((k) => k.renterId === RENTER + 1 && k.status !== 'cancelled' && k.to > Date.now() - 24 * HOUR);
+    const k = recent.find((x) => x.status === 'active') ?? recent.at(-1);
+    state.userId = k ? boatById(k.boatId).ownerId : OWNER + 1;
     return { user: user() };
   }],
   ['POST', /^\/auth\/logout$/, () => { state.userId = null; }],

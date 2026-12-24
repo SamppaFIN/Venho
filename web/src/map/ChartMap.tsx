@@ -1,6 +1,6 @@
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, CircleMarker, MapContainer, Marker, Pane, Polygon, Polyline, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import { boatMark, LOOKS } from '../../../shared/boatSvg.ts';
 import type { LatLng } from '../../../shared/geo.ts';
@@ -21,8 +21,10 @@ export interface Scene {
   route?: LatLng[];
   /** Tältä etäisyydeltä ehtii vielä ajoissa kotirantaan. */
   reachM?: number;
-  /** Vesillä kartta saa enemmän tilaa. */
-  big?: boolean;
+  /** Vesillä kartta saa enemmän tilaa, lukkoa avatessa vähemmän. */
+  size?: 'big' | 'small';
+  /** Vene, joka pidetään näkyvissä yhdessä kotirannan kanssa. Kiireinen näytetään, vaikka karttaa olisi siirretty. */
+  follow?: LatLng & { urgent: boolean };
   /** Kotirannan valinta venettä ilmoitettaessa. */
   onPick?: (at: LatLng) => void;
   /** Kartta kohdistetaan uudelleen vain, kun avain vaihtuu. */
@@ -85,7 +87,8 @@ function Chart() {
 
 function View({ scene }: { scene: Scene }) {
   const map = useMap();
-  const { focus, onPick } = scene;
+  const { focus, onPick, follow, area } = scene;
+  const moved = useRef(false);
   useEffect(() => {
     const observer = new ResizeObserver(() => map.invalidateSize({ animate: false }));
     observer.observe(map.getContainer());
@@ -108,6 +111,27 @@ function View({ scene }: { scene: Scene }) {
     }
     fit();
   }, [map, focus?.key]);
+  useEffect(() => {
+    const el = map.getContainer();
+    const mark = () => { moved.current = true; };
+    el.addEventListener('pointerdown', mark);
+    el.addEventListener('wheel', mark, { passive: true });
+    return () => { el.removeEventListener('pointerdown', mark); el.removeEventListener('wheel', mark); };
+  }, [map]);
+  useEffect(() => { moved.current = false; }, [focus?.key, follow?.urgent]);
+  useEffect(() => {
+    if (!follow || !area) return;
+    // Katsotaan vasta, kun mahdollinen uusi kohdistus on ehtinyt perille.
+    let timer = setTimeout(function keep() {
+      if (moved.current) return;
+      if ((map as unknown as { _animatingZoom?: boolean })._animatingZoom) { timer = setTimeout(keep, 350); return; }
+      const { x, y } = map.latLngToContainerPoint(follow);
+      const size = map.getSize();
+      if (x > 44 && x < size.x - 44 && y > 68 && y < size.y - 64) return;
+      map.fitBounds(L.latLngBounds([area, follow]), { paddingTopLeft: [70, 92], paddingBottomRight: [70, 84], maxZoom: 15, animate: !calm() });
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [map, follow?.lat, follow?.lng, follow?.urgent, focus?.key]);
   useEffect(() => { map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>'); }, [map]);
   useMapEvents({ click: (e) => onPick?.({ lat: e.latlng.lat, lng: e.latlng.lng }) });
   useEffect(() => { map.getContainer().classList.toggle('picking', !!onPick); }, [map, onPick]);

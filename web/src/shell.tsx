@@ -24,9 +24,10 @@ export function MapShell() {
   const { pathname } = useLocation();
   return (
     <Context value={{ setScene, me }}>
-      <div className={scene.big ? 'split big' : 'split'}>
-        <section className="map-area" aria-label="Kartta"><ChartMap scene={scene} me={me} onMe={setMe} /></section>
+      {/* Kartta on lähdekoodissa viimeisenä, jotta näppäimistöllä pääsee ensin varaamaan. */}
+      <div className={`split ${scene.size ?? ''}`}>
         <main className="panel" key={pathname}><Outlet /></main>
+        <section className="map-area" aria-label="Kartta"><ChartMap scene={scene} me={me} onMe={setMe} /></section>
       </div>
     </Context>
   );
@@ -60,10 +61,10 @@ function DemoStrip({ email }: { email: string | undefined }) {
   const navigate = useNavigate();
   const enter = useEnter();
   const [run, busy] = useAction();
-  const owner = email === 'omistaja@venho.example';
+  const owner = email !== undefined && email !== 'vuokraaja@venho.example';
   const become = (who: 'vuokraaja' | 'omistaja') => run(async () => {
-    await enter('/auth/login', { email: `${who}@venho.example` });
-    if (who === 'omistaja') return navigate('/omat');
+    if (who === 'omistaja') { await enter('/demo/owner', {}); return navigate('/omat'); }
+    await enter('/auth/login', { email: 'vuokraaja@venho.example' });
     const { bookings } = await api<{ bookings: Booking[] }>('GET', '/bookings');
     const out = bookings.find((k) => k.status === 'active');
     navigate(out ? `/varaukset/${out.id}` : '/');

@@ -63,3 +63,24 @@ test('tavoittamatonta venettä ei voi varata', async () => {
   assert.equal(res.status, 409);
   assert.match(res.body.error, /lukkoon/);
 });
+
+test('ajan vaihto: omalle ajalle saa limittyä, toisen ajalle ei', async () => {
+  const [owner, renter, other] = [await newUser(), await newUser(), await newUser()];
+  const boat = await boatWithLock(owner);
+  const k = (await renter.call('POST', '/bookings', slot(boat.id, 3, 2))).body.booking;
+  await other.call('POST', '/bookings', slot(boat.id, 8, 2));
+  const change = (c: any, startInH: number, hours: number, cents?: number) => c.call('POST', `/bookings/${k.id}/change`, slot(boat.id, startInH, hours, cents));
+  assert.equal((await change(renter, 4, 3)).status, 200);
+  assert.match((await change(renter, 7, 2)).body.error, /jo varattu/);
+  assert.match((await change(renter, 4, 2, 1)).body.error, /Hinta on muuttunut/);
+  assert.equal((await change(renter, -2, 3)).status, 400);
+  assert.equal((await change(owner, 5, 2)).status, 404);
+  assert.equal((await change(other, 5, 2)).status, 404);
+  const now = (await renter.call('GET', `/bookings/${k.id}`)).body.booking;
+  assert.equal(now.status, 'confirmed', 'epäonnistunut vaihto jättää varauksen voimaan');
+  assert.equal(now.totalCents, 2400);
+  assert.equal(new Date(now.endsAt).getTime() - new Date(now.startsAt).getTime(), 3 * 3_600_000);
+  assert.equal((await other.call('POST', '/bookings', slot(boat.id, 2.5, 1))).status, 201, 'vanha aika vapautui');
+  await renter.call('POST', `/bookings/${k.id}/cancel`);
+  assert.equal((await change(renter, 20, 2)).status, 409);
+});

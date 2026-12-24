@@ -3,7 +3,7 @@ import { boatSvg, LOOKS } from '../../shared/boatSvg.ts';
 import { photoUrl } from './api.ts';
 import { cap, CONDITION, day, duration, time } from './format.ts';
 import { HOURS } from './plan.ts';
-import { usePlan } from './state.tsx';
+import type { When } from './state.tsx';
 
 const icons = {
   map: 'M9 4 3 6.5v13L9 17l6 3 6-2.5v-13L15 7 9 4Zm0 0v13m6-10v13',
@@ -72,14 +72,13 @@ export function DateFields({ start, onChange }: { start: Date; onChange: (d: Dat
     <div className="when-later">
       <label className="inline"><span>Päivä</span><input type="date" min={localDate(new Date())} value={localDate(start)} onChange={(e) => set(e.target.value, clock)} /></label>
       <label className="inline"><span>Kello</span>
-        <select value={clock} onChange={(e) => set(localDate(start), e.target.value)}>{TIMES.map((t) => <option key={t}>{t}</option>)}</select>
+        <select value={clock} onChange={(e) => set(localDate(start), e.target.value)}>{(TIMES.includes(clock) ? TIMES : [clock, ...TIMES]).map((t) => <option key={t}>{t}</option>)}</select>
       </label>
     </div>
   );
 }
 
-export function WhenPicker() {
-  const [{ start, hours }, change] = usePlan();
+export function WhenPicker({ value: { start, hours }, onChange: change }: { value: When; onChange: (next: Partial<When>) => void }) {
   return (
     <div className="when">
       <div className="segmented" role="group" aria-label="Lähtöaika">

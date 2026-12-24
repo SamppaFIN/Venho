@@ -1,7 +1,8 @@
 import { distanceM, type LatLng } from '../../shared/geo.ts';
 import { totalCents } from '../../shared/pricing.ts';
+import { nextSunrise, nextSunset, sunUp } from '../../shared/sun.ts';
 import type { Boat } from './api.ts';
-import { day } from './format.ts';
+import { day, time } from './format.ts';
 
 export type Pref = '' | 'cheap' | 'best' | 'near';
 /** Reissu, jota käyttäjä suunnittelee. Tyhjä lähtöaika tarkoittaa "nyt". */
@@ -26,6 +27,14 @@ export function startWord(start: Date | null): string {
   const clock = `klo ${start.getHours()}${min ? `.${String(min).padStart(2, '0')}` : ''}`;
   const d = day(start);
   return d === 'tänään' ? clock : `${d} ${clock}`;
+}
+
+/** Mitä valosta pitää tietää ennen lähtöä. Usean päivän reissulla ei mitään. */
+export function sunAdvice(from: Date, to: Date): string {
+  if (to.getTime() - from.getTime() >= 86_400_000) return '';
+  if (!sunUp(from)) { const rise = nextSunrise(from); return rise ? `Aurinko nousee vasta klo ${time(rise)}. Ota valo mukaan.` : 'Ota valo mukaan.'; }
+  const set = nextSunset(from);
+  return set && set < to ? `Aurinko laskee klo ${time(set)}. Ota valo mukaan.` : '';
 }
 
 /** Valmiit lähtöajat: tämän päivän järkevät tunnit ja huominen. */
@@ -65,7 +74,8 @@ const stems = (b: { name: string; place: string }) => `${b.name} ${b.place}`.toL
   .filter((w) => w.length > 3 && !/^ven[eh]/.test(w)).map((w) => w.slice(0, Math.max(4, w.length - 2)));
 
 export interface Understood { plan: Partial<Plan>; words: string[] }
-export function understand(text: string, boats: { id: number; name: string; place: string }[], now = new Date()): Understood | null {
+/** Palauttaa 'past', jos toivottu aika on jo mennyt, ja null, jos tekstistä ei saa mitään irti. */
+export function understand(text: string, boats: { id: number; name: string; place: string }[], now = new Date()): Understood | 'past' | null {
   let s = ` ${text.toLowerCase().replace(/[,;!?]/g, ' ').replace(/\.(?!\d)/g, ' ')} `;
   const plan: Partial<Plan> = {};
   const words: string[] = [];
@@ -78,6 +88,7 @@ export function understand(text: string, boats: { id: number; name: string; plac
   const boat = boats.find((b) => stems(b).some((stem) => s.includes(` ${stem}`)));
   if (boat) for (const stem of stems(boat)) eat(new RegExp(` ${stem}${W}`));
 
+  if (/\s(?:eilen|eili[a-zåäö]*|toissapäiv[a-zåäö]*|viime)(?=\s)/.test(s)) return 'past';
   let days: number | null = null;
   let today = false;
   if (eat(new RegExp(`\\sylihuomen${W}`))) days = 2;
@@ -98,7 +109,7 @@ export function understand(text: string, boats: { id: number; name: string; plac
     d.setHours(0, minutes ?? 720, 0, 0);
     if (d < now) d.setDate(d.getDate() + (days === null ? 1 : 7));
     // "Tänään klo 9" illalla on jo mennyt: ei arvata uutta päivää.
-    if (today && d.getTime() - now.getTime() > 86_400_000) return null;
+    if (today && d.getTime() - now.getTime() > 86_400_000) return 'past';
     plan.start = d;
     words.push(startWord(d));
   } else if (today || /\s(nyt|heti)\s/.test(s)) {

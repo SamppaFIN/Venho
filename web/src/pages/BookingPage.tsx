@@ -2,16 +2,17 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { distanceM, type LatLng } from '../../../shared/geo.ts';
+import { HOUR, totalCents } from '../../../shared/pricing.ts';
 import { RETURN_RADIUS_M } from '../../../shared/rules.ts';
-import { nextSunset } from '../../../shared/sun.ts';
+import { nextSunrise, nextSunset, sunUp } from '../../../shared/sun.ts';
 import { reachM, returnMinutes } from '../../../shared/trip.ts';
 import { windAdvice, windAt } from '../../../shared/wind.ts';
 import { api, type BoatDetails, type Booking, type BookingDetails } from '../api.ts';
-import { ago, CONDITION, euros, meters, range, span, time } from '../format.ts';
-import { startWord } from '../plan.ts';
+import { ago, cap, CONDITION, duration, euros, meters, range, span, time } from '../format.ts';
+import { HOURS, startWord, sunAdvice } from '../plan.ts';
 import { useScene } from '../shell.tsx';
-import { useAction, useNow, usePlan, useWind } from '../state.tsx';
-import { HoldLock, Score } from '../ui.tsx';
+import { useAction, useNow, usePlan, useWind, windowOf, type When } from '../state.tsx';
+import { HoldLock, Score, WhenPicker } from '../ui.tsx';
 
 const MIN = 60_000;
 /** Tätä vanhempi sijainti kerrotaan vanhaksi. */
@@ -32,15 +33,17 @@ export function BookingPage() {
   const home = k && { lat: k.homeLat, lng: k.homeLng };
   const reach = k?.status === 'active' ? reachM((new Date(k.endsAt).getTime() - now) / MIN) : Infinity;
   const water = k?.status === 'active';
-  // Vaiheen vaihtuessa kartta ja uusi lause näkyviin.
-  useEffect(() => { window.scrollTo(0, 0); }, [k?.status]);
+  const outside = k?.alerts.includes('outside') ?? false;
+  const [changing, setChanging] = useState(false);
+  // Vaiheen vaihtuessa ja hälytyksen alkaessa kartta ja uusi lause näkyviin.
+  useEffect(() => { window.scrollTo(0, 0); }, [k?.status, outside]);
   useScene(
     k && home ? {
-      big: water ?? false,
+      ...(water ? { size: 'big' as const } : k.status === 'confirmed' ? { size: 'small' as const } : {}),
       area: { ...home, radiusM: k.radiusM },
       ...(reach < k.radiusM ? { reachM: reach } : {}),
-      live: [{ ...(k.position ?? home), id: k.boatId, name: k.boatName, alarm: k.alerts.includes('outside'), heading: heading(data.track) }],
-      ...(water ? { track: data.track } : {}),
+      live: [{ ...(k.position ?? home), id: k.boatId, name: k.boatName, alarm: outside, heading: heading(data.track) }],
+      ...(water ? { track: data.track, ...(k.position ? { follow: { ...k.position, urgent: outside } } : {}) } : {}),
       focus: { key: `booking-${id}-${water}`, points: [home], radiusM: water ? k.radiusM : 260 },
     } : {},
     [data, Math.round(reach / 25)],
@@ -53,16 +56,27 @@ export function BookingPage() {
   const starts = new Date(k.startsAt).getTime();
   const contact = k.ownerPhone && <a className="btn" href={`tel:${k.ownerPhone.replace(/[^\d+]/g, '')}`}>Soita omistajalle</a>;
   const cancel = <button className="btn" disabled={busy} onClick={() => confirm('Perutaanko varaus?') && act('cancel', 'Varaus peruttu')}>Peru varaus</button>;
-  const directions = <a className="btn" href={`https://www.google.com/maps/dir/?api=1&destination=${k.homeLat},${k.homeLng}`} target="_blank" rel="noreferrer">Reitti rantaan</a>;
+  // Varauksen ydin heti näkyviin: mitä, milloin, mihin hintaan ja miten sen saa muutettua.
+  const facts = <><b>{cap(range(k.startsAt, k.endsAt))}, {euros(k.totalCents)}</b><br /></>;
+  const choices = (
+    <div className="actions tight">
+      <a className="btn" href={`https://www.google.com/maps/dir/?api=1&destination=${k.homeLat},${k.homeLng}`} target="_blank" rel="noreferrer" aria-label="Reitti rantaan">Reitti</a>
+      <button className="btn" onClick={() => setChanging(true)}>Vaihda aikaa</button>
+      {cancel}
+    </div>
+  );
+  const light = sunAdvice(new Date(Math.max(now, starts)), new Date(k.endsAt));
 
   return (
     <>
-      {k.status === 'confirmed' && (now < starts
-        ? <Moment say={`${k.boatName} odottaa sinua ${startWord(new Date(k.startsAt))}.`} sub={`${k.place}. Lukko avautuu ${span(starts - now)} päästä. Muuta ei tarvitse tehdä.`}><div className="actions">{directions}{cancel}</div></Moment>
+      {k.status === 'confirmed' && (changing
+        ? <ChangeTime k={k} onClose={() => setChanging(false)} onDone={refresh} />
+        : now < starts
+        ? <Moment say={`${k.boatName} odottaa sinua ${startWord(new Date(k.startsAt))}.`} sub={<>{facts}{k.place}. Lukko avautuu {span(starts - now)} päästä. {light}</>}>{choices}</Moment>
         : (
-          <Moment say={`${k.boatName} on valmiina.`} sub={`${k.place}. Kun olet veneen vieressä, pidä sormea lukolla.`}>
+          <Moment say={`${k.boatName} on varattu.`} sub={<>{facts}{k.place}. Pidä sormea lukolla, kun olet veneellä. {light}</>}>
             <HoldLock open={false} label="Avaa lukko" busy={busy} onDone={() => act('unlock')} />
-            <div className="actions">{directions}{cancel}</div>
+            {choices}
           </Moment>
         ))}
       {k.status === 'active' && k.lock && <OnWater k={k} track={data.track} home={home} now={now} busy={busy} act={act} contact={contact} advice={(() => { const w = windAt(wind, new Date(now)); return w ? windAdvice(w, true) : ''; })()} />}
@@ -79,6 +93,32 @@ export function BookingPage() {
         <p><Link to={`/vene/${k.boatId}`}>Veneen tiedot</Link> · <Link to="/varaukset">Kaikki varaukset</Link></p>
       </details>
     </>
+  );
+}
+
+/** Vanha aika pysyy voimassa, kunnes uusi on vahvistettu. */
+function ChangeTime({ k, onClose, onDone }: { k: Booking; onClose: () => void; onDone: () => Promise<unknown> }) {
+  const starts = new Date(k.startsAt);
+  const length = (new Date(k.endsAt).getTime() - starts.getTime()) / HOUR;
+  const [when, setWhen] = useState<When>({ start: starts.getTime() > Date.now() ? starts : null, hours: HOURS.find((h) => h >= length) ?? 168 });
+  const { data } = useQuery({ queryKey: ['boat', k.boatId], queryFn: () => api<BoatDetails>('GET', `/boats/${k.boatId}`) });
+  const [run, busy] = useAction();
+  const { from, to } = windowOf(when);
+  const clash = data?.booked.find((b) => new Date(b.from).getTime() !== starts.getTime() && new Date(b.from) < to && new Date(b.to) > from);
+  const cents = data && totalCents(data.boat, from, to);
+  const save = async () => {
+    const w = windowOf(when);
+    if (await run(() => api('POST', `/bookings/${k.id}/change`, { startsAt: w.from, endsAt: w.to, expectedCents: cents }), 'Aika vaihdettu')) { await onDone(); onClose(); }
+  };
+  return (
+    <Moment say="Milloin haluat lähteä?" sub={`Nyt varattu ${range(k.startsAt, k.endsAt)}.`}>
+      <WhenPicker value={when} onChange={(next) => setWhen({ ...when, ...next })} />
+      {clash && <p className="error">Vene on varattu {range(clash.from, clash.to)}. Valitse toinen aika.</p>}
+      <div className="actions">
+        <button className="btn primary big" disabled={busy || !cents || !!clash} onClick={save}>Vaihda · {duration(when.hours)}{cents !== undefined && ` · ${euros(cents)}`}</button>
+        <button className="btn big" onClick={onClose}>Älä vaihda</button>
+      </div>
+    </Moment>
   );
 }
 
@@ -113,8 +153,10 @@ function OnWater({ k, track, home, now, busy, act, contact, advice }: {
   const outside = k.alerts.includes('outside');
   const open = lock.desiredState === 'unlocked';
   const old = now - new Date(lock.seenAt).getTime() > STALE_MS;
-  const sunset = nextSunset(new Date(now));
-  const dusk = sunset && sunset.getTime() - now < 3 * 60 * MIN ? ` Aurinko laskee klo ${time(sunset)}.` : '';
+  const at = new Date(now);
+  const up = sunUp(at);
+  const turnsAt = up ? nextSunset(at) : nextSunrise(at);
+  const dusk = !turnsAt ? '' : !up ? ` Pidä valo esillä, aurinko nousee vasta klo ${time(turnsAt)}.` : turnsAt.getTime() - now < 3 * 60 * MIN ? ` Aurinko laskee klo ${time(turnsAt)}.` : '';
   const demo = k.demo && <DemoRow id={k.id} />;
   const pause = open && <button className="btn" disabled={busy} onClick={() => act('lock')}>Lukitse tauon ajaksi</button>;
   const bring = atHome && open && <button className="btn" disabled={busy} onClick={() => act('return')}>Palauta vene</button>;

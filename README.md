@@ -77,6 +77,7 @@ Jos lukkotoimittajalla on oma pilvirajapinta, lisää avauskäskyn lähetys funk
 ## Säännöt
 
 - Lukko avautuu vain varauksen tekijälle ja vain vuokra-aikana.
+- Varauksen aikaa voi vaihtaa, kunnes reissu alkaa. Vanha aika pysyy voimassa, jos uusi ei käy.
 - Palautus onnistuu, kun vene on alle 100 metrin päässä kotirannasta. Omistaja voi päättää vuokrauksen aina.
 - Hälytys syntyy, kun vene poistuu sovitulta alueelta, liikkuu ilman vuokrausta, myöhästyy tai lukko jää auki. Hälytykset näkyvät sovelluksessa.
 - Vuokralla olevan veneen sijainti näkyy vain vuokraajalle ja omistajalle. Reitit poistetaan 30 päivän jälkeen.

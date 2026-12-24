@@ -11,12 +11,8 @@ import { HttpError, idParam, parse } from '../http.ts';
 import { resolveAlerts, setDesiredState } from '../locks/service.ts';
 import { setGoal } from '../locks/simulator.ts';
 
-const BookingInput = z.object({
-  boatId: z.number().int().positive(),
-  startsAt: z.coerce.date(),
-  endsAt: z.coerce.date(),
-  expectedCents: z.number().int(),
-});
+const TimeInput = z.object({ startsAt: z.coerce.date(), endsAt: z.coerce.date(), expectedCents: z.number().int() });
+const BookingInput = TimeInput.extend({ boatId: z.number().int().positive() });
 const ReviewInput = z.object({
   rating: z.number().int().min(1).max(5),
   condition: z.number().int().min(1).max(5),
@@ -70,6 +66,29 @@ async function notify(row: Record<string, any>): Promise<void> {
   await publishBoat(row.boat_id);
 }
 
+/** Samat säännöt uudelle varaukselle ja ajan vaihdolle. Palauttaa hinnan. */
+async function checkTime(db: Db, boatId: number, userId: number, { startsAt, endsAt, expectedCents }: z.infer<typeof TimeInput>): Promise<number> {
+  const length = endsAt.getTime() - startsAt.getTime();
+  if (startsAt.getTime() < Date.now() - 10 * 60_000) throw new HttpError(400, 'Alkamisaika on jo mennyt.');
+  if (startsAt.getTime() > Date.now() + 180 * 24 * HOUR) throw new HttpError(400, 'Voit varata enintään puoli vuotta eteenpäin.');
+  if (length < HOUR) throw new HttpError(400, 'Lyhin vuokra-aika on yksi tunti.');
+  if (length > MAX_BOOKING_DAYS * 24 * HOUR) throw new HttpError(400, `Pisin vuokra-aika on ${MAX_BOOKING_DAYS} vuorokautta.`);
+  await db.query('select 1 from boats where id = $1 for share', [boatId]);
+  const boat = await publicBoat(db, boatId, { from: startsAt, to: endsAt });
+  if (!boat) throw new HttpError(404, 'Vene ei ole enää vuokrattavana.');
+  if (boat.ownerId === userId) throw new HttpError(400, 'Et voi vuokrata omaa venettäsi.');
+  if (boat.status === 'unavailable') throw new HttpError(409, 'Veneen lukkoon ei juuri nyt saada yhteyttä, joten sitä ei voi varata.');
+  const cents = totalCents(boat, startsAt, endsAt);
+  if (cents !== expectedCents) throw new HttpError(409, 'Hinta on muuttunut. Tarkista uusi hinta ja vahvista uudelleen.');
+  if (boat.status === 'rented') throw new HttpError(409, 'Vene on jo varattu tuolle ajalle.');
+  return cents;
+}
+/** Tietokannan esto osuu, jos kaksi varaa saman ajan samalla hetkellä. */
+const overlap = (err: { constraint?: string }): never => {
+  if (err?.constraint === 'bookings_no_overlap') throw new HttpError(409, 'Vene on jo varattu tuolle ajalle.');
+  throw err;
+};
+
 const minutesSince = (at: Date | null) => (at ? (Date.now() - at.getTime()) / 60_000 : Infinity);
 
 export function bookingRoutes(): Router {
@@ -99,34 +118,35 @@ export function bookingRoutes(): Router {
 
   r.post('/bookings', async (req, res) => {
     const user = requireUser(req);
-    const { boatId, startsAt, endsAt, expectedCents } = parse(BookingInput, req.body);
-    const length = endsAt.getTime() - startsAt.getTime();
-    if (startsAt.getTime() < Date.now() - 10 * 60_000) throw new HttpError(400, 'Alkamisaika on jo mennyt.');
-    if (startsAt.getTime() > Date.now() + 180 * 24 * HOUR) throw new HttpError(400, 'Voit varata enintään puoli vuotta eteenpäin.');
-    if (length < HOUR) throw new HttpError(400, 'Lyhin vuokra-aika on yksi tunti.');
-    if (length > MAX_BOOKING_DAYS * 24 * HOUR) throw new HttpError(400, `Pisin vuokra-aika on ${MAX_BOOKING_DAYS} vuorokautta.`);
-
+    const { boatId, ...when } = parse(BookingInput, req.body);
     const booking = await tx(async (db) => {
-      await db.query('select 1 from boats where id = $1 for share', [boatId]);
-      const boat = await publicBoat(db, boatId, { from: startsAt, to: endsAt });
-      if (!boat) throw new HttpError(404, 'Vene ei ole enää vuokrattavana.');
-      if (boat.ownerId === user.id) throw new HttpError(400, 'Et voi vuokrata omaa venettäsi.');
-      if (boat.status === 'unavailable') throw new HttpError(409, 'Veneen lukkoon ei juuri nyt saada yhteyttä, joten sitä ei voi varata.');
-      const cents = totalCents(boat, startsAt, endsAt);
-      if (cents !== expectedCents) throw new HttpError(409, 'Hinta on muuttunut. Tarkista uusi hinta ja vahvista uudelleen.');
-      if (boat.status === 'rented') throw new HttpError(409, 'Vene on jo varattu tuolle ajalle.');
+      const cents = await checkTime(db, boatId, user.id, when);
       return one(
         db,
         `insert into bookings (boat_id, renter_id, starts_at, ends_at, total_cents) values ($1, $2, $3, $4, $5) returning id`,
-        [boatId, user.id, startsAt, endsAt, cents],
+        [boatId, user.id, when.startsAt, when.endsAt, cents],
       );
-    }).catch((err) => {
-      if (err?.constraint === 'bookings_no_overlap') throw new HttpError(409, 'Vene on jo varattu tuolle ajalle.');
-      throw err;
-    });
+    }).catch(overlap);
     const row = await one(pool, `${BOOKING_SQL} where k.id = $1`, [booking!.id]);
     await notify(row!);
     res.status(201).json({ booking: toBooking(row!) });
+  });
+
+  /** Ajan vaihto. Vanha aika säilyy, jos uusi ei käy. */
+  r.post('/bookings/:id/change', async (req, res) => {
+    const user = requireUser(req);
+    const when = parse(TimeInput, req.body);
+    const row = await tx(async (db) => {
+      const k = await lockBooking(db, idParam(req), user.id, 'renter');
+      if (k.status !== 'confirmed') throw new HttpError(409, 'Vain alkamattoman varauksen aikaa voi vaihtaa.');
+      // Oma vanha aika ei saa estää uutta, joten se vapautetaan tarkistuksen ajaksi. Virhe peruu kaiken.
+      await db.query(`update bookings set status = 'cancelled' where id = $1`, [k.id]);
+      const cents = await checkTime(db, k.boat_id, user.id, when);
+      await db.query(`update bookings set status = 'confirmed', starts_at = $2, ends_at = $3, total_cents = $4 where id = $1`, [k.id, when.startsAt, when.endsAt, cents]);
+      return k;
+    }).catch(overlap);
+    await notify(row);
+    res.json({ ok: true });
   });
 
   r.post('/bookings/:id/unlock', async (req, res) => {

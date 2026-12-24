@@ -2,14 +2,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { api, DEMO_SITE } from '../api.ts';
-import { useAction, useEnter, useMe } from '../state.tsx';
+import { useAction, useEnter, useMe, type Asked } from '../state.tsx';
 import { Field } from '../ui.tsx';
 
 export function Account() {
   const { user, demo, ready } = useMe();
   const queries = useQueryClient();
   const navigate = useNavigate();
-  const next = (useLocation().state as { next?: string } | null)?.next ?? '/';
+  const { next = '/', book } = (useLocation().state ?? {}) as { next?: string; book?: Asked };
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [f, setF] = useState({ email: '', password: '', name: '', phone: '' });
   const [run, busy] = useAction();
@@ -18,7 +18,7 @@ export function Account() {
   const login = useEnter();
   const enter = (path: string, body: object, to = next) => run(async () => {
     await login(path, body);
-    navigate(to, { replace: true });
+    navigate(to, { replace: true, state: book && to === next ? { book } : null });
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -32,20 +32,21 @@ export function Account() {
 
   if (!ready) return null;
   if (DEMO_SITE) {
-    const persona = (email: string, label: string, text: string, to: string) => (
+    const renter = user?.email === 'vuokraaja@venho.example';
+    const persona = (label: string, text: string, mine: boolean, go: () => void) => (
       <section className="persona">
         <h2>{label}</h2>
         <p>{text}</p>
-        <button className={user?.email === email ? 'btn' : 'btn primary'} disabled={busy} onClick={() => enter('/auth/login', { email }, to)}>
-          {user?.email === email ? 'Jatka' : 'Kokeile'}
+        <button className={mine ? 'btn' : 'btn primary'} disabled={busy} onClick={go}>
+          {mine ? 'Jatka' : 'Kokeile'}
         </button>
       </section>
     );
     return (
       <main className="page narrow">
         <h1>{user ? `Käytät demoa: ${user.name.split(' ')[0]}` : 'Valitse, kenenä kokeilet'}</h1>
-        {persona('vuokraaja@venho.example', 'Vuokraaja Veera', 'Varaa vene, avaa lukko ja seuraa venettä kartalla.', next.startsWith('/omat') ? '/' : next)}
-        {persona('omistaja@venho.example', 'Omistaja Aino', 'Ilmoita vene, liitä lukko ja näe hälytykset.', '/omat')}
+        {persona('Vuokraaja Veera', 'Varaa vene, avaa lukko ja seuraa venettä kartalla.', renter, () => enter('/auth/login', { email: 'vuokraaja@venho.example' }, next.startsWith('/omat') ? '/' : next))}
+        {persona('Omistaja', 'Ilmoita vene, liitä lukko ja näe hälytykset.', !!user && !renter, () => enter('/demo/owner', {}, '/omat'))}
         <p className="hint">Voit vaihtaa roolia kesken vuokrauksen. Tiedot pysyvät vain tässä välilehdessä.</p>
         <button className="link" disabled={busy} onClick={() => run(async () => { await api('POST', '/demo/reset'); await queries.invalidateQueries(); }, 'Demo alkaa alusta')}>Aloita demo alusta</button>
       </main>

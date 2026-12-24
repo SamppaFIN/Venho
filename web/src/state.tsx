@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { HOUR } from '../../shared/pricing.ts';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+import { HOUR, totalCents } from '../../shared/pricing.ts';
 import { lightAt } from '../../shared/sun.ts';
 import type { WindHour } from '../../shared/wind.ts';
-import { api, openLive, type BookingDetails, type MyBoat, type PositionEvent, type User } from './api.ts';
+import { api, DEMO_SITE, openLive, type Boat, type Booking, type BookingDetails, type MyBoat, type PositionEvent, type User } from './api.ts';
 import { FIRST_PLAN, type Plan } from './plan.ts';
 
 // ---- Kirjautunut käyttäjä ----
@@ -80,6 +81,45 @@ export function useAction() {
     }
   }, [show]);
   return [run, busy] as const;
+}
+
+// ---- Varaaminen ----
+/** Varaus, joka jäi odottamaan kirjautumista. Kulkee selaimen historiassa kirjautumissivun läpi. */
+export interface Asked extends When { boatId: number; cents: number }
+
+/** Varaa veneen ja avaa varauksen. Jos pitää ensin kirjautua, varaus tehdään loppuun heti sen jälkeen. */
+export function useBook(boat: Boat | undefined) {
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const { user } = useMe();
+  const enter = useEnter();
+  const [run, busy] = useAction();
+  const { pathname, state } = useLocation();
+  const asked = (state as { book?: Asked } | null)?.book;
+  const resumed = useRef(false);
+
+  const book = async (boatId: number, when: When, cents: number) => {
+    if (!user && !DEMO_SITE) return void navigate('/tili', { state: { next: pathname, book: { boatId, start: when.start, hours: when.hours, cents } satisfies Asked } });
+    const { from, to } = windowOf(when);
+    let created: Booking | undefined;
+    const ok = await run(async () => {
+      // Demossa kirjautuminen ei saa katkaista reissua.
+      if (!user) await enter('/auth/login', { email: 'vuokraaja@venho.example' });
+      created = (await api<{ booking: Booking }>('POST', '/bookings', { boatId, startsAt: from, endsAt: to, expectedCents: cents })).booking;
+    });
+    // Siirrytään ensin, ettei etusivu ehdi ehdottaa seuraavaa venettä.
+    if (ok && created) navigate(`/varaukset/${created.id}`);
+    for (const key of ['boats', 'boat', 'bookings']) void client.invalidateQueries({ queryKey: [key] });
+  };
+
+  useEffect(() => {
+    if (!asked || !user || boat?.id !== asked.boatId || resumed.current) return;
+    resumed.current = true;
+    navigate(pathname, { replace: true, state: null });
+    void book(asked.boatId, asked, asked.cents);
+  }, [asked, user, boat?.id]);
+
+  return [(when: When) => { const { from, to } = windowOf(when); return boat && book(boat.id, when, totalCents(boat, from, to)); }, busy] as const;
 }
 
 // ---- Reaaliaikaiset päivitykset ----

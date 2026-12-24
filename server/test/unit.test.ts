@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { BOATS } from '../../shared/demoData.ts';
 import { distanceM, inPilotArea, onLake, openWater, validHome } from '../../shared/geo.ts';
 import { totalCents } from '../../shared/pricing.ts';
-import { lightAt, nextSunset } from '../../shared/sun.ts';
+import { lightAt, nextSunrise, nextSunset, sunUp } from '../../shared/sun.ts';
 import { reachM, returnMinutes, suggestLoop } from '../../shared/trip.ts';
 import { parseWind, windAdvice, windAt } from '../../shared/wind.ts';
 
@@ -61,6 +61,9 @@ test('aurinko: Tampereen auringonlaskut kahden minuutin tarkkuudella', () => {
     const got = nextSunset(new Date(`${day}T09:00:00Z`))!;
     assert.ok(Math.abs(got.getTime() - new Date(sunset).getTime()) <= 120_000, `${day}: ${got.toISOString()}`);
   }
+  const night = new Date('2027-07-10T20:30Z');
+  assert.equal(sunUp(night), false);
+  assert.ok(Math.abs(nextSunrise(night)!.getTime() - Date.parse('2027-07-11T01:05:29Z')) <= 120_000, nextSunrise(night)!.toISOString());
   assert.deepEqual(['2027-07-10T09:00Z', '2027-07-10T19:30Z', '2027-07-10T21:30Z', '2026-12-24T10:15Z'].map((t) => lightAt(new Date(t))), ['day', 'dusk', 'night', 'day']);
 });
 

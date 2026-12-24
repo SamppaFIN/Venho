@@ -1,31 +1,26 @@
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useMemo, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { distanceM } from '../../../shared/geo.ts';
 import { totalCents } from '../../../shared/pricing.ts';
-import { nextSunset } from '../../../shared/sun.ts';
 import { suggestLoop } from '../../../shared/trip.ts';
 import { windAdvice, windAt } from '../../../shared/wind.ts';
 import { useAgentTool } from '../agent.ts';
-import { api, DEMO_SITE, type Boat, type Booking } from '../api.ts';
-import { CONDITION, duration, euros, meters, STATUS, time } from '../format.ts';
-import { HOURS, hoursWord, MAX_PEOPLE, peopleWord, PREFS, rankBoats, startChoices, startWord, understand, type Plan, type Pref } from '../plan.ts';
+import { api, type Boat, type Booking } from '../api.ts';
+import { CONDITION, duration, euros, meters, STATUS } from '../format.ts';
+import { HOURS, hoursWord, MAX_PEOPLE, peopleWord, PREFS, rankBoats, startChoices, startWord, sunAdvice, understand, type Plan, type Pref } from '../plan.ts';
 import { useMyPlace, useScene } from '../shell.tsx';
-import { useAction, useEnter, useMe, useNow, usePlan, useWind, windowOf } from '../state.tsx';
+import { useBook, useMe, useNow, usePlan, useWind, windowOf } from '../state.tsx';
 import { BoatImage, DateFields, nextHour, Stars } from '../ui.tsx';
 
 type Part = 'boat' | 'start' | 'hours' | 'people';
 
 export function Browse() {
-  const navigate = useNavigate();
-  const queries = useQueryClient();
   const [plan, change] = usePlan();
   const [open, setOpen] = useState<Part | null>(null);
   const [heard, setHeard] = useState('');
   const [skipped, setSkipped] = useState<number[]>([]);
-  const [run, busy] = useAction();
   const { user } = useMe();
-  const enter = useEnter();
   const me = useMyPlace();
   const wind = useWind();
   useNow(30_000);
@@ -43,6 +38,7 @@ export function Browse() {
   const ranked = useMemo(() => rankBoats(all ?? [], plan, me), [all, plan, me]);
   const wanted = plan.boatId === null ? undefined : all?.find((b) => b.id === plan.boatId);
   const boat = ranked.find((b) => b.id === plan.boatId) ?? ranked.find((b) => !skipped.includes(b.id)) ?? ranked[0];
+  const [book, busy] = useBook(boat);
   const { from, to } = windowOf(plan);
   const hour = windAt(wind, from);
 
@@ -65,6 +61,7 @@ export function Browse() {
   const set = (next: Partial<Plan>) => { change({ boatId: null, ...next }); setSkipped([]); setHeard(''); };
   const propose = (text: string): string => {
     const got = understand(text, all ?? []);
+    if (got === 'past') return 'Se aika on jo mennyt. Kerro uusi lähtöaika.';
     if (!got) return 'En saanut tästä kiinni. Kerro esimerkiksi aika, kesto tai montako teitä on.';
     if (got.plan.pref === 'near' && !me) got.words.push('mutta tarvitsen sijaintisi: paina kartalta Oma sijainti');
     change({ boatId: null, pref: '', ...got.plan });
@@ -72,7 +69,7 @@ export function Browse() {
     setOpen(null);
     return `Ymmärsin: ${got.words.join(', ')}.`;
   };
-  useAgentTool((text) => { const reply = propose(text); setHeard(reply); return `${reply} Ehdotus näkyy nyt sivulla käyttäjälle.`; });
+  useAgentTool((text) => { const reply = propose(text); setHeard(reply); return reply.startsWith('Ymmärsin') ? `${reply} Ehdotus näkyy nyt sivulla käyttäjälle.` : reply; });
   const ask = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const input = e.currentTarget.elements.namedItem('toive') as HTMLInputElement;
@@ -82,29 +79,12 @@ export function Browse() {
     if (reply.startsWith('Ymmärsin')) { input.value = ''; input.blur(); }
   };
 
-  const book = async () => {
-    if (!boat) return;
-    if (!user && !DEMO_SITE) { change({ boatId: boat.id }); return void navigate('/tili', { state: { next: '/' } }); }
-    const w = windowOf(plan);
-    let created: Booking | undefined;
-    const ok = await run(async () => {
-      // Demossa kirjautuminen ei saa katkaista reissua.
-      if (!user) await enter('/auth/login', { email: 'vuokraaja@venho.example' });
-      const input = { boatId: boat.id, startsAt: w.from, endsAt: w.to, expectedCents: totalCents(boat, w.from, w.to) };
-      created = (await api<{ booking: Booking }>('POST', '/bookings', input)).booking;
-    });
-    void queries.invalidateQueries({ queryKey: ['boats'] });
-    void queries.invalidateQueries({ queryKey: ['bookings'] });
-    if (ok && created) navigate(`/varaukset/${created.id}`);
-  };
-
-  // Vain se, mikä vaikuttaa päätökseen juuri nyt, enintään kaksi asiaa.
-  const sunset = nextSunset(from);
+  // Vain se, mikä vaikuttaa päätökseen juuri nyt.
   const advice = boat ? [
     boat.lifeJackets < plan.people && (boat.lifeJackets ? `Liivejä on mukana ${boat.lifeJackets}, ota loput itse.` : 'Veneessä ei ole liivejä, ota omat mukaan.'),
     hour && windAdvice(hour),
-    sunset && sunset < to && plan.hours < 24 && `Aurinko laskee klo ${time(sunset)}.`,
-  ].filter((x) => typeof x === 'string').slice(0, 2) : [];
+    sunAdvice(from, to),
+  ].filter(Boolean) : [];
   const missed = wanted && boat && wanted.id !== boat.id
     ? wanted.seats < plan.people ? `${wanted.name} on liian pieni ${peopleWord(plan.people)}. ` : `${wanted.name} ei ole silloin vapaana. ` : '';
 
@@ -142,7 +122,7 @@ export function Browse() {
             {advice.map((a) => ` ${a}`)}
           </p>}
           <div className="actions">
-            <button className="btn primary big" disabled={busy} onClick={book}>{plan.start ? 'Varaa' : 'Varaa nyt'} · {euros(totalCents(boat, from, to))}</button>
+            <button className="btn primary big" disabled={busy} onClick={() => { change({ boatId: boat.id }); void book(plan); }}>{plan.start ? 'Varaa' : 'Varaa nyt'} · {euros(totalCents(boat, from, to))}</button>
             {ranked.length > 1 && <button className="btn big" onClick={() => { setSkipped(skipped.length + 1 >= ranked.length ? [] : [...skipped, boat.id]); change({ boatId: null }); setHeard(''); }}>Toinen vene</button>}
           </div>
           <p className="hint">Maksat suoraan omistajalle. <Link to={`/vene/${boat.id}`}>Kuvat ja arvostelut</Link></p>
