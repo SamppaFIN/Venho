@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router';
-import { ApiError } from './api.ts';
+import { ApiError, DEMO_SITE } from './api.ts';
 import { Account } from './pages/Account.tsx';
 import { BoatForm } from './pages/BoatForm.tsx';
 import { BoatPage } from './pages/BoatPage.tsx';
@@ -31,7 +31,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queries}>
       <AppState>
-        <BrowserRouter>
+        <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '')}>
           <Routes>
             <Route element={<Layout />}>
               <Route element={<MapShell />}>
@@ -53,4 +53,10 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js');
+if (DEMO_SITE) {
+  // Keksityt veneet ja arvostelut eivät kuulu hakukoneisiin.
+  const robots = document.createElement('meta');
+  Object.assign(robots, { name: 'robots', content: 'noindex' });
+  document.head.append(robots);
+}
+if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);

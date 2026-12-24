@@ -19,7 +19,7 @@
     "seed": "npm run seed -w server",
     "lock:provision": "npm run lock:provision -w server --",
     "typecheck": "npm run typecheck -ws",
-    "test": "npm test -w server"
+    "test": "npm test -ws"
   },
   "devDependencies": {
     "@types/compression": "^1.8.1",

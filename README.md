@@ -4,6 +4,10 @@ Soutuveneiden vuokrauspalvelu. Pilottialue on Pyhäjärvi Tampereella. Nimi "Ven
 
 Omistaja asettaa hinnan ja saa vuokran suoraan itselleen. Alusta ansaitsee myymällä GPS-lukkoja: vene tulee kartalle vasta, kun siihen on liitetty lukko.
 
+**Kokeile demoa:** https://samppafin.github.io/Venho/
+
+Demo toimii kokonaan selaimessa: siinä ei ole palvelinta, veneet ovat keksittyjä ja tiedot pysyvät vain omassa välilehdessäsi. Tämän repon varsinainen sovellus sisältää palvelimen ja tietokannan.
+
 ## Käynnistys
 
 Dockerilla:
@@ -32,14 +36,19 @@ npm test            # tarvitsee PostgreSQL:n; käyttäjällä pitää olla CREAT
 npm run typecheck
 ```
 
+## Julkaisu
+
+`.github/workflows/julkaise.yml` ajaa testit jokaisesta muutoksesta ja vie `main`-haaran selaindemon GitHub Pagesiin. Varsinainen sovellus tarvitsee palvelimen, joka ajaa Node-kontin ja PostgreSQL:n.
+
 ## Rakenne
 
 | Kansio | Sisältö |
 | --- | --- |
 | `web/` | React-käyttöliittymä (Vite, Leaflet). Asennettavissa puhelimen kotinäytölle. |
+| `web/src/demo/` | Selaindemon palvelimen korvike |
 | `server/` | Node-rajapinta (Express), PostgreSQL, lukot ja hälytykset |
 | `server/migrations/` | Tietokannan rakenne |
-| `shared/` | Molempien käyttämä logiikka: hinnat, etäisyydet, pilottialueen rajat |
+| `shared/` | Molempien käyttämä logiikka: hinnat, säännöt, pilottialueen rajat, demodata |
 
 ## Lukkojen liittäminen
 
@@ -64,7 +73,7 @@ Jos lukkotoimittajalla on oma pilvirajapinta, lisää avauskäskyn lähetys funk
 - Vuokralla olevan veneen sijainti näkyy vain vuokraajalle ja omistajalle. Reitit poistetaan 30 päivän jälkeen.
 - Jos lukko on ollut tunnin hiljaa, venettä ei voi varata.
 
-Rajat ovat tiedostossa `server/src/config.ts`.
+Rajat ovat tiedostossa `shared/rules.ts`.
 
 ## Tuotantoon
 

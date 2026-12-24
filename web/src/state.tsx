@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { HOUR } from '../../shared/pricing.ts';
-import { api, type BookingDetails, type MyBoat, type PositionEvent, type User } from './api.ts';
+import { api, openLive, type BookingDetails, type MyBoat, type PositionEvent, type User } from './api.ts';
 
 // ---- Kirjautunut käyttäjä ----
 export function useMe() {
@@ -90,7 +90,7 @@ export function useLiveUpdates() {
   const keys = useMemo(() => ({ boat: ['boats', 'boat'], bookings: ['bookings', 'booking', 'my-boats'], alerts: ['booking', 'my-boats'] }), []);
   useEffect(() => {
     if (!ready) return;
-    const source = new EventSource('/api/stream');
+    const source = openLive();
     const pending = new Set<string>();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const refresh = (names: string[]) => {

@@ -47,7 +47,18 @@ export class ApiError extends Error {
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
+/** GitHub Pages -demo: ei palvelinta, vaan pyynnöt käsitellään selaimessa. */
+export const DEMO_SITE = import.meta.env.VITE_DEMO_SITE === 'true';
+let demoPhotos: Map<number, string> | undefined;
+const demo = import.meta.env.VITE_DEMO_SITE === 'true'
+  ? import('./demo/backend.ts').then((m) => { demoPhotos = m.photos; m.start(); return m; })
+  : undefined;
+
 export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  if (demo) {
+    const { handle, DemoError } = await demo;
+    return handle(method, path, body).catch((err) => { throw err instanceof DemoError ? new ApiError(err.status, err.message) : err; }) as Promise<T>;
+  }
   const isBlob = body instanceof Blob;
   let res: Response;
   try {
@@ -65,13 +76,28 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
   return data as T;
 }
 
-export const photoUrl = (id: number) => `/api/photos/${id}`;
+export const photoUrl = (id: number) => demoPhotos?.get(id) ?? `/api/photos/${id}`;
+
+export interface LiveSource {
+  addEventListener(event: string, fn: (e: { data: string }) => void): void;
+  onopen: (() => void) | null;
+  onerror: (() => void) | null;
+  close(): void;
+}
+export function openLive(): LiveSource {
+  if (!demo) return new EventSource('/api/stream') as LiveSource;
+  const handlers: [string, (e: { data: string }) => void][] = [];
+  const stop = demo.then((m) => m.subscribe((event, data) => {
+    for (const [name, fn] of handlers) if (name === event) fn({ data: JSON.stringify(data) });
+  }));
+  return { addEventListener: (name, fn) => void handlers.push([name, fn]), onopen: null, onerror: null, close: () => void stop.then((f) => f()) };
+}
 
 /** Pienentää kuvan puhelimessa ennen lähetystä. Safari muuntaa samalla HEIC-kuvan JPEG:ksi. */
 export async function shrinkPhoto(file: File): Promise<Blob> {
   const bitmap = await createImageBitmap(file).catch(() => null);
   if (!bitmap) return file;
-  const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
+  const scale = Math.min(1, (DEMO_SITE ? 900 : 1800) / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);

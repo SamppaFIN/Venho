@@ -1,4 +1,4 @@
-import { distanceM, onLake, type LatLng } from '../../../shared/geo.ts';
+import { stepBoat, TICK_MS, type SimBoat, type SimGoal } from '../../../shared/simMotion.ts';
 import { many, pool } from '../db.ts';
 import { ingestTelemetry } from './service.ts';
 
@@ -6,41 +6,10 @@ import { ingestTelemetry } from './service.ts';
  * Leikkii oikeaa lukkoa demotilassa. Käyttää samaa ingestTelemetry-polkua kuin laiterajapinta,
  * joten hälytykset ja lukon tilat toimivat kuten oikealla laitteella. Veneet kulkevat nopeutetusti.
  */
-export type SimGoal = 'lake' | 'home' | 'outside';
-interface Sim { pos: LatLng; goal: SimGoal; target: LatLng | null; reportedAt: number }
+interface Sim extends SimBoat { reportedAt: number }
 
 const sims = new Map<number, Sim>();
-const TICK_MS = 1000;
-/** Vene ylittää sovitun alueen säteen näin monessa askeleessa, joten demossa ei tarvitse odotella. */
-const STEPS_PER_RADIUS = 25;
 const IDLE_REPORT_MS = 60_000;
-
-const offset = (p: LatLng, meters: number, bearing: number): LatLng => ({
-  lat: p.lat + (meters * Math.cos(bearing)) / 111_320,
-  lng: p.lng + (meters * Math.sin(bearing)) / (111_320 * Math.cos((p.lat * Math.PI) / 180)),
-});
-
-function openWater(a: LatLng, b: LatLng): boolean {
-  const steps = Math.max(1, Math.ceil(distanceM(a, b) / 20));
-  // Alku saa olla rannassa: laiturissa oleva vene ei aina ole tarkalleen vesialueella.
-  for (let i = 2; i <= steps; i++) {
-    if (!onLake({ lat: a.lat + ((b.lat - a.lat) * i) / steps, lng: a.lng + ((b.lng - a.lng) * i) / steps })) return false;
-  }
-  return true;
-}
-
-function pickTarget(pos: LatLng, home: LatLng, radiusM: number, goal: SimGoal): LatLng {
-  if (goal === 'home') return home;
-  const [min, max] = goal === 'outside' ? [1.1, 1.25] : [0.15, 0.6];
-  let fallback = offset(home, radiusM * min, 0);
-  for (let i = 0; i < 300; i++) {
-    const p = offset(home, radiusM * (min + Math.random() * (max - min)), Math.random() * 2 * Math.PI);
-    if (!onLake(p)) continue;
-    if (openWater(pos, p) && (goal === 'outside' || openWater(p, home))) return p;
-    if (goal === 'outside') fallback = p;
-  }
-  return goal === 'outside' ? fallback : home;
-}
 
 export function setGoal(lockId: number, goal: SimGoal): void {
   const sim = sims.get(lockId);
@@ -60,16 +29,7 @@ async function tick(): Promise<void> {
     sims.set(r.id, sim);
 
     if (r.active && r.reported_state === 'unlocked' && r.desired_state === 'unlocked') {
-      sim.target ??= pickTarget(sim.pos, home, r.radius_m, sim.goal);
-      const step = r.radius_m / STEPS_PER_RADIUS;
-      const left = distanceM(sim.pos, sim.target);
-      if (left <= step) {
-        sim.pos = sim.target;
-        if (sim.goal === 'lake') sim.target = null;
-      } else {
-        const f = step / left;
-        sim.pos = { lat: sim.pos.lat + (sim.target.lat - sim.pos.lat) * f, lng: sim.pos.lng + (sim.target.lng - sim.pos.lng) * f };
-      }
+      stepBoat(sim, home, r.radius_m);
     } else if (!r.active) {
       sim.goal = 'lake';
       sim.target = null;

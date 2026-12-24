@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import type { LatLng } from '../../shared/geo.ts';
+import { DEMO_SITE } from './api.ts';
 import { ChartMap, type Scene } from './map/ChartMap.tsx';
 import { useLiveUpdates, useMe } from './state.tsx';
 import { Icon } from './ui.tsx';
@@ -45,6 +46,7 @@ export function Layout() {
           <NavLink to="/tili"><Icon name="user" />{user ? user.name.split(' ')[0] : 'Kirjaudu'}</NavLink>
         </nav>
       </header>
+      {DEMO_SITE && <p className="demo-strip">Demo: veneet ja lukot ovat keksittyjä. Mitään ei voi oikeasti vuokrata.</p>}
       <Outlet />
     </>
   );

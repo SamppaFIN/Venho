@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { api, type User } from '../api.ts';
+import { api, DEMO_SITE, type User } from '../api.ts';
 import { useAction, useMe } from '../state.tsx';
 import { Field } from '../ui.tsx';
 
@@ -33,6 +33,26 @@ export function Account() {
   });
 
   if (!ready) return null;
+  if (DEMO_SITE) {
+    const persona = (email: string, label: string, text: string, to: string) => (
+      <section className="persona">
+        <h2>{label}</h2>
+        <p>{text}</p>
+        <button className={user?.email === email ? 'btn' : 'btn primary'} disabled={busy} onClick={() => enter('/auth/login', { email }, to)}>
+          {user?.email === email ? 'Jatka' : 'Kokeile'}
+        </button>
+      </section>
+    );
+    return (
+      <main className="page narrow">
+        <h1>{user ? `Käytät demoa: ${user.name.split(' ')[0]}` : 'Valitse, kenenä kokeilet'}</h1>
+        {persona('vuokraaja@venho.example', 'Vuokraaja Veera', 'Varaa vene, avaa lukko ja seuraa venettä kartalla.', next.startsWith('/omat') ? '/' : next)}
+        {persona('omistaja@venho.example', 'Omistaja Aino', 'Ilmoita vene, liitä lukko ja näe hälytykset.', '/omat')}
+        <p className="hint">Voit vaihtaa roolia kesken vuokrauksen. Tiedot pysyvät vain tässä välilehdessä.</p>
+        <button className="link" disabled={busy} onClick={() => run(async () => { await api('POST', '/demo/reset'); await queries.invalidateQueries(); }, 'Demo alkaa alusta')}>Aloita demo alusta</button>
+      </main>
+    );
+  }
   if (user) {
     return (
       <main className="page narrow">
