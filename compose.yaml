@@ -1,0 +1,26 @@
+# Paikallinen demo: docker compose up --build, sitten http://localhost:3000
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: venho
+      POSTGRES_PASSWORD: venho
+      POSTGRES_DB: venho
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U venho"]
+      interval: 2s
+      retries: 15
+  app:
+    build: .
+    command: sh -c "node server/src/seed.ts && node server/src/index.ts"
+    environment:
+      DATABASE_URL: postgres://venho:venho@db:5432/venho
+      DEMO_MODE: "true"
+      # Demo toimii ilman HTTPS:ää. Tuotannossa NODE_ENV on production ja istuntoeväste vaatii HTTPS:n.
+      NODE_ENV: development
+    ports: ["3000:3000"]
+    depends_on:
+      db: { condition: service_healthy }
+volumes:
+  db:

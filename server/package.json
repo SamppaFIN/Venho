@@ -1,0 +1,23 @@
+{
+  "name": "@venho/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/index.ts",
+    "start": "node src/index.ts",
+    "seed": "node src/seed.ts",
+    "lock:provision": "node src/locks/provision.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=4 \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "compression": "^1.8.2",
+    "cookie": "^2.0.2",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "pg": "^8.23.1",
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
+  }
+}

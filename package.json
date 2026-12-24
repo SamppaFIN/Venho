@@ -1,0 +1,32 @@
+{
+  "name": "venho",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n palvelin,web \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "start": "npm start -w server",
+    "seed": "npm run seed -w server",
+    "lock:provision": "npm run lock:provision -w server --",
+    "typecheck": "npm run typecheck -ws",
+    "test": "npm test -w server"
+  },
+  "devDependencies": {
+    "@types/compression": "^1.8.1",
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "concurrently": "^10.1.0",
+    "typescript": "^7.1.2"
+  }
+}
