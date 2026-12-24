@@ -1,13 +1,15 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import type { LatLng } from '../../shared/geo.ts';
-import { DEMO_SITE } from './api.ts';
+import { api, DEMO_SITE, type Booking } from './api.ts';
 import { ChartMap, type Scene } from './map/ChartMap.tsx';
-import { useLiveUpdates, useMe } from './state.tsx';
+import { useAction, useEnter, useLight, useLiveUpdates, useMe } from './state.tsx';
 import { Icon } from './ui.tsx';
 
 interface MapContext { setScene: (s: Scene) => void; me: LatLng | null }
 const Context = createContext<MapContext>({ setScene: () => {}, me: null });
+
+export const useMyPlace = () => useContext(Context).me;
 
 /** Sivu kertoo, mitä kartalla näkyy. Kartta itse pysyy paikallaan sivulta toiselle siirryttäessä. */
 export function useScene(scene: Scene, deps: unknown[]): LatLng | null {
@@ -22,7 +24,7 @@ export function MapShell() {
   const { pathname } = useLocation();
   return (
     <Context value={{ setScene, me }}>
-      <div className="split">
+      <div className={scene.big ? 'split big' : 'split'}>
         <section className="map-area" aria-label="Kartta"><ChartMap scene={scene} me={me} onMe={setMe} /></section>
         <main className="panel" key={pathname}><Outlet /></main>
       </div>
@@ -32,6 +34,7 @@ export function MapShell() {
 
 export function Layout() {
   useLiveUpdates();
+  useLight();
   const { user } = useMe();
   const { pathname } = useLocation();
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
@@ -46,8 +49,32 @@ export function Layout() {
           <NavLink to="/tili"><Icon name="user" />{user ? user.name.split(' ')[0] : 'Kirjaudu'}</NavLink>
         </nav>
       </header>
-      {DEMO_SITE && <p className="demo-strip">Demo: veneet ja lukot ovat keksittyjä. Mitään ei voi oikeasti vuokrata.</p>}
+      {DEMO_SITE && <DemoStrip email={user?.email} />}
       <Outlet />
     </>
+  );
+}
+
+/** Demossa roolin voi vaihtaa milloin vain, jotta reissua näkee molempien silmin. */
+function DemoStrip({ email }: { email: string | undefined }) {
+  const navigate = useNavigate();
+  const enter = useEnter();
+  const [run, busy] = useAction();
+  const owner = email === 'omistaja@venho.example';
+  const become = (who: 'vuokraaja' | 'omistaja') => run(async () => {
+    await enter('/auth/login', { email: `${who}@venho.example` });
+    if (who === 'omistaja') return navigate('/omat');
+    const { bookings } = await api<{ bookings: Booking[] }>('GET', '/bookings');
+    const out = bookings.find((k) => k.status === 'active');
+    navigate(out ? `/varaukset/${out.id}` : '/');
+  });
+  return (
+    <div className="demo-strip">
+      <p>Demo. Mitään ei voi oikeasti vuokrata.</p>
+      <div className="segmented" role="group" aria-label="Kenen näkymä">
+        <button type="button" aria-pressed={!owner} disabled={busy} onClick={() => owner && become('vuokraaja')}>Vuokraaja</button>
+        <button type="button" aria-pressed={owner} disabled={busy} onClick={() => !owner && become('omistaja')}>Omistaja</button>
+      </div>
+    </div>
   );
 }

@@ -1,8 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { api, DEMO_SITE, type User } from '../api.ts';
-import { useAction, useMe } from '../state.tsx';
+import { api, DEMO_SITE } from '../api.ts';
+import { useAction, useEnter, useMe } from '../state.tsx';
 import { Field } from '../ui.tsx';
 
 export function Account() {
@@ -15,11 +15,9 @@ export function Account() {
   const [run, busy] = useAction();
   const text = (key: keyof typeof f) => ({ value: f[key], onChange: (e: { target: { value: string } }) => setF({ ...f, [key]: e.target.value }) });
 
+  const login = useEnter();
   const enter = (path: string, body: object, to = next) => run(async () => {
-    const { user } = await api<{ user: User }>('POST', path, body);
-    // Edellisen käyttäjän tiedot eivät saa jäädä välimuistiin.
-    queries.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' && q.queryKey[0] !== 'boats' });
-    queries.setQueryData(['me'], { user, demo });
+    await login(path, body);
     navigate(to, { replace: true });
   });
   const submit = (e: FormEvent) => {

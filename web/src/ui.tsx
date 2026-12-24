@@ -1,8 +1,9 @@
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { boatSvg, LOOKS } from '../../shared/boatSvg.ts';
 import { photoUrl } from './api.ts';
 import { cap, CONDITION, day, duration, time } from './format.ts';
-import { useWhen } from './state.tsx';
+import { HOURS } from './plan.ts';
+import { usePlan } from './state.tsx';
 
 const icons = {
   map: 'M9 4 3 6.5v13L9 17l6 3 6-2.5v-13L15 7 9 4Zm0 0v13m6-10v13',
@@ -56,44 +57,84 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   return <label className="field"><span>{label}</span>{children}{hint && <small className="hint">{hint}</small>}</label>;
 }
 
-const HOURS = [1, 2, 3, 4, 6, 8, 24, 48, 72, 168];
 const pad = (n: number) => String(n).padStart(2, '0');
 const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const TIMES = Array.from({ length: 48 }, (_, i) => `${pad(i >> 1)}:${i % 2 ? '30' : '00'}`);
+export const nextHour = () => new Date(Math.ceil((Date.now() + 1) / 3_600_000) * 3_600_000);
+
+export function DateFields({ start, onChange }: { start: Date; onChange: (d: Date) => void }) {
+  const clock = `${pad(start.getHours())}:${pad(start.getMinutes())}`;
+  const set = (date: string, time: string) => {
+    const d = new Date(`${date}T${time}`);
+    if (!Number.isNaN(d.getTime())) onChange(d);
+  };
+  return (
+    <div className="when-later">
+      <label className="inline"><span>Päivä</span><input type="date" min={localDate(new Date())} value={localDate(start)} onChange={(e) => set(e.target.value, clock)} /></label>
+      <label className="inline"><span>Kello</span>
+        <select value={clock} onChange={(e) => set(localDate(start), e.target.value)}>{TIMES.map((t) => <option key={t}>{t}</option>)}</select>
+      </label>
+    </div>
+  );
+}
 
 export function WhenPicker() {
-  const [when, setWhen] = useWhen();
-  const start = when.start;
-  const later = () => {
-    const d = new Date(Math.ceil((Date.now() + 1) / 3_600_000) * 3_600_000);
-    setWhen({ ...when, start: d });
-  };
-  const set = (date: string, clock: string) => {
-    const d = new Date(`${date}T${clock}`);
-    if (!Number.isNaN(d.getTime())) setWhen({ ...when, start: d });
-  };
+  const [{ start, hours }, change] = usePlan();
   return (
     <div className="when">
       <div className="segmented" role="group" aria-label="Lähtöaika">
-        <button type="button" aria-pressed={!start} onClick={() => setWhen({ ...when, start: null })}>Lähden nyt</button>
-        <button type="button" aria-pressed={!!start} onClick={() => !start && later()}>Myöhemmin</button>
+        <button type="button" aria-pressed={!start} onClick={() => change({ start: null })}>Lähden nyt</button>
+        <button type="button" aria-pressed={!!start} onClick={() => !start && change({ start: nextHour() })}>Myöhemmin</button>
       </div>
       <label className="inline"><span>Kesto</span>
-        <select value={when.hours} onChange={(e) => setWhen({ ...when, hours: Number(e.target.value) })}>
+        <select value={hours} onChange={(e) => change({ hours: Number(e.target.value) })}>
           {HOURS.map((h) => <option key={h} value={h}>{duration(h)}</option>)}
         </select>
       </label>
-      {start && (
-        <div className="when-later">
-          <label className="inline"><span>Päivä</span><input type="date" min={localDate(new Date())} value={localDate(start)} onChange={(e) => set(e.target.value, `${pad(start.getHours())}:${pad(start.getMinutes())}`)} /></label>
-          <label className="inline"><span>Kello</span>
-            <select value={`${pad(start.getHours())}:${pad(start.getMinutes())}`} onChange={(e) => set(localDate(start), e.target.value)}>
-              {TIMES.map((t) => <option key={t}>{t}</option>)}
-            </select>
-          </label>
-          <p className="hint">{cap(day(start))} klo {time(start)}</p>
-        </div>
-      )}
+      {start && <><DateFields start={start} onChange={(d) => change({ start: d })} /><p className="hint">{cap(day(start))} klo {time(start)}</p></>}
     </div>
+  );
+}
+
+const HOLD_MS = 900;
+/**
+ * Lukko avautuu ja sulkeutuu pitämällä sitä painettuna, ettei se tapahdu taskussa vahingossa.
+ * Näppäimistö ja ruudunlukija toimivat ilman pitoa, ja lyhyt painallus tuo esiin tavallisen painikkeen.
+ */
+export function HoldLock({ open, label, busy, onDone }: { open: boolean; label: string; busy: boolean; onDone: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const frame = useRef(0);
+  const [short, setShort] = useState(false);
+  const show = (part: number) => ref.current?.style.setProperty('--held', String(part));
+  const stop = () => {
+    if (!frame.current) return;
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    show(0);
+    setShort(true);
+  };
+  const begin = () => {
+    if (busy || frame.current) return;
+    const from = performance.now();
+    const step = (now: number) => {
+      const part = (now - from) / HOLD_MS;
+      if (part < 1) { show(Math.max(0, part)); frame.current = requestAnimationFrame(step); return; }
+      frame.current = 0;
+      show(0);
+      navigator.vibrate?.(40);
+      onDone();
+    };
+    frame.current = requestAnimationFrame(step);
+  };
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  return (
+    <>
+      <button ref={ref} type="button" className={`hold${open ? ' open' : ''}`} aria-label={label} disabled={busy}
+        onPointerDown={begin} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop}
+        onClick={(e) => { if (e.detail === 0) onDone(); }} onContextMenu={(e) => e.preventDefault()}>
+        <svg viewBox="0 0 78 92" aria-hidden="true"><path className="shackle" d="M19 46V27a20 20 0 0 1 40 0v19" /><rect x="5" y="42" width="68" height="48" rx="10" /><path className="slot" d="M39 59v13" /></svg>
+      </button>
+      {short && <button type="button" className="btn wide" disabled={busy} onClick={onDone}>{label}</button>}
+    </>
   );
 }

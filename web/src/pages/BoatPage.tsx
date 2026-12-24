@@ -4,7 +4,7 @@ import { totalCents } from '../../../shared/pricing.ts';
 import { api, type BoatDetails, type Booking } from '../api.ts';
 import { cap, day, duration, euros, meters, range } from '../format.ts';
 import { useScene } from '../shell.tsx';
-import { useAction, useMe, useNow, useWhen, windowOf } from '../state.tsx';
+import { useAction, useMe, useNow, usePlan, windowOf } from '../state.tsx';
 import { BoatImage, Condition, Stars, WhenPicker } from '../ui.tsx';
 
 export function BoatPage() {
@@ -12,7 +12,7 @@ export function BoatPage() {
   const navigate = useNavigate();
   const queries = useQueryClient();
   const { user } = useMe();
-  const [when] = useWhen();
+  const [when] = usePlan();
   const [run, busy] = useAction();
   useNow(30_000);
   const { data, error } = useQuery({ queryKey: ['boat', id], queryFn: () => api<BoatDetails>('GET', `/boats/${id}`) });
@@ -24,7 +24,7 @@ export function BoatPage() {
     } : {},
     [boat],
   );
-  if (error) return <><Link to="/" className="back">← Kaikki veneet</Link><p className="error">{error.message}</p></>;
+  if (error) return <><Link to="/" className="back">← Takaisin</Link><p className="error">{error.message}</p></>;
   if (!data || !boat) return <p className="muted">Haetaan venettä…</p>;
 
   const { from, to } = windowOf(when);
@@ -46,7 +46,7 @@ export function BoatPage() {
 
   return (
     <>
-      <Link to="/" className="back">← Kaikki veneet</Link>
+      <Link to="/" className="back">← Takaisin</Link>
       <div className="gallery" tabIndex={boat.photoIds.length > 1 ? 0 : -1}>
         {boat.photoIds.length === 0
           ? <BoatImage photoId={null} boatId={boat.id} alt="Piirroskuva, omistaja ei ole vielä lisännyt valokuvaa" />

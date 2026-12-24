@@ -1,8 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
+import { distanceM } from '../../../shared/geo.ts';
 import { api, type MyBoat } from '../api.ts';
-import { ago, ALERT, cap, euros, range } from '../format.ts';
+import { ago, ALERT, cap, euros, meters, range, time } from '../format.ts';
+import { startWord } from '../plan.ts';
 import { useScene } from '../shell.tsx';
 import { useAction, useNow, useNotice } from '../state.tsx';
 import { BoatImage, Field } from '../ui.tsx';
@@ -19,9 +21,13 @@ export function MyBoats() {
     },
     [boats],
   );
+  const urgent = boats?.filter(needsOwner) ?? [];
+  const calm = boats?.filter((b) => !needsOwner(b)) ?? [];
+  const news = boats && headline(boats);
   return (
     <>
-      <h1>Omat veneet</h1>
+      <h1 className={news?.alarm ? 'say alarm' : 'say'} aria-live="polite">{news?.say ?? 'Omat veneet'}</h1>
+      {news?.sub && <p className="muted">{news.sub}</p>}
       {error && <p className="error">{error.message}</p>}
       {boats?.length === 0 && (
         <div className="pitch">
@@ -29,10 +35,49 @@ export function MyBoats() {
           <p>Tarvitset vain GPS-lukon: se avaa veneen vuokraajalle ja kertoo sinulle, missä vene liikkuu.</p>
         </div>
       )}
-      {boats && <Link className="btn primary" to="/omat/uusi">Ilmoita vene</Link>}
-      {boats?.map((b) => <BoatCard key={b.id} boat={b} lockPrice={data!.lockPriceCents} />)}
+      {urgent.map((b) => <BoatCard key={b.id} boat={b} lockPrice={data!.lockPriceCents} />)}
+      {calm.length > 0 && (
+        <details>
+          <summary>{urgent.length ? 'Muut veneet' : 'Veneeni'} ({calm.length})</summary>
+          {calm.map((b) => <BoatCard key={b.id} boat={b} lockPrice={data!.lockPriceCents} />)}
+        </details>
+      )}
+      {boats && <Link className={boats.length ? 'btn' : 'btn primary'} to="/omat/uusi">Ilmoita vene</Link>}
     </>
   );
+}
+
+const LOW_BATTERY = 20;
+const lowBattery = (b: MyBoat) => b.lock?.battery != null && b.lock.battery < LOW_BATTERY;
+/** Vene, josta omistajan kannattaa tietää juuri nyt. Muut pysyvät piilossa. */
+const needsOwner = (b: MyBoat) => b.alerts.length > 0 || !b.lock?.seenAt || lowBattery(b) || b.bookings.some((k) => k.status === 'active');
+
+/** Yksi lause omistajalle: ensin poikkeukset, sitten vesillä olevat, muuten rauha. */
+function headline(boats: MyBoat[]): { say: string; sub: string; alarm?: boolean } | null {
+  if (boats.length === 0) return null;
+  for (const kind of ['moved', 'outside', 'late', 'open'] as const) {
+    const b = boats.find((x) => x.alerts.some((a) => a.kind === kind));
+    if (!b) continue;
+    const away = b.lock?.lat != null && b.lock.lng != null ? `${cap(meters(distanceM({ lat: b.lock.lat, lng: b.lock.lng }, { lat: b.homeLat, lng: b.homeLng })))} kotirannasta.` : '';
+    return { alarm: true, ...{
+      moved: { say: `${b.name} liikkuu ilman vuokrausta.`, sub: away },
+      outside: { say: `${b.name} on alueen ulkopuolella.`, sub: `Vuokraaja sai jo pyynnön kääntyä. ${away}` },
+      late: { say: `${b.name} on myöhässä.`, sub: `Vuokraaja tietää asiasta. ${away}` },
+      open: { say: `${b.name} jäi auki.`, sub: 'Käy sulkemassa lukko.' },
+    }[kind] };
+  }
+  const out = boats.flatMap((b) => b.bookings.filter((k) => k.status === 'active').map((k) => ({ b, k })))[0];
+  if (out) return { say: `${out.b.name} on vesillä ja palaa viimeistään klo ${time(out.k.endsAt)}.`, sub: 'Kaikki on kunnossa. Sinun ei tarvitse tehdä mitään.' };
+  const setup = boats.find((b) => !b.lock?.seenAt);
+  if (setup) return { say: `${setup.name} odottaa lukkoa.`, sub: 'Vene tulee kartalle, kun lukko on liitetty.' };
+  const low = boats.find(lowBattery);
+  if (low) return { say: `Lataa lukon akku: ${low.name}.`, sub: `Akkua on jäljellä ${low.lock!.battery} %.` };
+  const next = boats.flatMap((b) => b.bookings.map((k) => ({ b, k }))).sort((x, y) => x.k.startsAt.localeCompare(y.k.startsAt))[0];
+  return {
+    say: 'Kaikki on kunnossa.',
+    sub: next ? `Seuraavaksi ${next.k.renterName.split(' ')[0]} lähtee ${startWord(new Date(next.k.startsAt))}: ${next.b.name}, ${euros(next.k.totalCents)} sinulle.`
+      : 'Veneet ovat rannassa ja lukossa. Kerromme, jos jotain tapahtuu.',
+  };
 }
 
 function BoatCard({ boat, lockPrice }: { boat: MyBoat; lockPrice: number | null }) {
@@ -56,7 +101,7 @@ function BoatCard({ boat, lockPrice }: { boat: MyBoat; lockPrice: number | null 
         </div>
         <Link to={`/omat/${boat.id}`} className="btn small">Muokkaa</Link>
       </header>
-      {boat.alerts.map((a) => <p key={a.id} className="alarm" role="alert">{ALERT[a.kind]} ({ago(a.createdAt, now)})</p>)}
+      {boat.alerts.map((a) => <p key={a.id} className="error" role="alert">{ALERT[a.kind]} ({ago(a.createdAt, now)})</p>)}
       {lock ? (
         <p className="lock-line">
           Lukko {lock.serial}{lock.seenAt

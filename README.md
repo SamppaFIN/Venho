@@ -8,6 +8,15 @@ Omistaja asettaa hinnan ja saa vuokran suoraan itselleen. Alusta ansaitsee myym�
 
 Demo toimii kokonaan selaimessa: siinä ei ole palvelinta, veneet ovat keksittyjä ja tiedot pysyvät vain omassa välilehdessäsi. Tämän repon varsinainen sovellus sisältää palvelimen ja tietokannan.
 
+## Näkymä kulkee reissun mukana
+
+- **Ennen reissua:** sovellus ehdottaa valmista reissua yhdellä lauseella. Sanoja voi vaihtaa napauttamalla tai toiveen voi kirjoittaa omin sanoin. Tulkinta (`web/src/plan.ts`) perustuu sääntöihin, eikä teksti lähde laitteesta.
+- **Rannassa:** lukko avataan pitämällä sitä painettuna.
+- **Vesillä:** näkyvissä on yksi asia kerrallaan, tavallisesti viimeinen kääntymishetki. Se olettaa soutunopeudeksi 3,5 km/h (`shared/trip.ts`).
+- **Omistajalle:** ensin poikkeukset, muuten "Kaikki on kunnossa".
+
+Värit tummuvat auringon mukana. Tuuliennuste tulee Ilmatieteen laitoksen avoimesta datasta (CC BY 4.0). Jos sitä ei saada, tuulesta ei sanota mitään. Selaimen tekoälyavustaja voi täyttää ehdotuksen kokeellisella WebMCP-rajapinnalla, mutta varauksen vahvistaa aina ihminen.
+
 ## Käynnistys
 
 Dockerilla:

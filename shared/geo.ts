@@ -48,3 +48,19 @@ export const validHome = (p: LatLng) => inPilotArea(p) && shoreDistanceM(p) <= 2
 
 export const onLake = (p: LatLng) =>
   (pilot.lake.coordinates as number[][][][]).some((polygon) => inPolygon(p, polygon));
+
+/** Piste annetussa suunnassa (radiaaneina pohjoisesta myötäpäivään). */
+export const offset = (p: LatLng, meters: number, bearing: number): LatLng => ({
+  lat: p.lat + (meters * Math.cos(bearing)) / 111_320,
+  lng: p.lng + (meters * Math.sin(bearing)) / (111_320 * Math.cos((p.lat * Math.PI) / 180)),
+});
+
+/** Kulkeeko suora linja koko matkan vedessä. */
+export function openWater(a: LatLng, b: LatLng): boolean {
+  const steps = Math.max(1, Math.ceil(distanceM(a, b) / 20));
+  // Alku saa olla rannassa: laiturissa oleva vene ei aina ole tarkalleen vesialueella.
+  for (let i = 2; i <= steps; i++) {
+    if (!onLake({ lat: a.lat + ((b.lat - a.lat) * i) / steps, lng: a.lng + ((b.lng - a.lng) * i) / steps })) return false;
+  }
+  return true;
+}

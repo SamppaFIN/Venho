@@ -1,4 +1,4 @@
-import { distanceM, onLake, type LatLng } from './geo.ts';
+import { distanceM, offset, onLake, openWater, type LatLng } from './geo.ts';
 
 /** Simuloidun veneen liike. Sama palvelimen demotilassa ja selaindemossa. */
 export type SimGoal = 'lake' | 'home' | 'outside';
@@ -7,20 +7,6 @@ export interface SimBoat { pos: LatLng; goal: SimGoal; target: LatLng | null }
 export const TICK_MS = 1000;
 /** Vene ylittää sovitun alueen säteen näin monessa askeleessa, joten demossa ei tarvitse odotella. */
 const STEPS_PER_RADIUS = 25;
-
-const offset = (p: LatLng, meters: number, bearing: number): LatLng => ({
-  lat: p.lat + (meters * Math.cos(bearing)) / 111_320,
-  lng: p.lng + (meters * Math.sin(bearing)) / (111_320 * Math.cos((p.lat * Math.PI) / 180)),
-});
-
-function openWater(a: LatLng, b: LatLng): boolean {
-  const steps = Math.max(1, Math.ceil(distanceM(a, b) / 20));
-  // Alku saa olla rannassa: laiturissa oleva vene ei aina ole tarkalleen vesialueella.
-  for (let i = 2; i <= steps; i++) {
-    if (!onLake({ lat: a.lat + ((b.lat - a.lat) * i) / steps, lng: a.lng + ((b.lng - a.lng) * i) / steps })) return false;
-  }
-  return true;
-}
 
 function pickTarget(pos: LatLng, home: LatLng, radiusM: number, goal: SimGoal): LatLng {
   if (goal === 'home') return home;

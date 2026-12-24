@@ -1,7 +1,10 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { HOUR } from '../../shared/pricing.ts';
+import { lightAt } from '../../shared/sun.ts';
+import type { WindHour } from '../../shared/wind.ts';
 import { api, openLive, type BookingDetails, type MyBoat, type PositionEvent, type User } from './api.ts';
+import { FIRST_PLAN, type Plan } from './plan.ts';
 
 // ---- Kirjautunut käyttäjä ----
 export function useMe() {
@@ -9,10 +12,22 @@ export function useMe() {
   return { user: data?.user ?? null, demo: data?.demo ?? false, ready: data !== undefined };
 }
 
-// ---- Haluttu vuokra-aika, yhteinen haulle ja varaukselle ----
+/** Kirjautuu ja tyhjentää edellisen käyttäjän tiedot välimuistista. */
+export function useEnter() {
+  const client = useQueryClient();
+  const { demo } = useMe();
+  return useCallback(async (path: string, body: object) => {
+    const { user } = await api<{ user: User }>('POST', path, body);
+    client.removeQueries({ predicate: (q) => !['me', 'boats', 'wind'].includes(String(q.queryKey[0])) });
+    client.setQueryData(['me'], { user, demo });
+    return user;
+  }, [client, demo]);
+}
+
+// ---- Suunniteltu reissu, yhteinen etusivulle ja varaukselle ----
 export interface When { start: Date | null; hours: number }
-const WhenContext = createContext<[When, (w: When) => void]>([{ start: null, hours: 2 }, () => {}]);
-export const useWhen = () => useContext(WhenContext);
+const PlanContext = createContext<[Plan, (change: Partial<Plan>) => void]>([FIRST_PLAN, () => {}]);
+export const usePlan = () => useContext(PlanContext);
 /** Tyhjä alkamisaika tarkoittaa "nyt". */
 export function windowOf(w: When): { from: Date; to: Date } {
   const from = w.start ?? new Date();
@@ -25,7 +40,9 @@ const NoticeContext = createContext<(text: string, bad?: boolean) => void>(() =>
 export const useNotice = () => useContext(NoticeContext);
 
 export function AppState({ children }: { children: ReactNode }) {
-  const when = useState<When>({ start: null, hours: 2 });
+  const [plan, setPlan] = useState(FIRST_PLAN);
+  const change = useCallback((next: Partial<Plan>) => setPlan((old) => ({ ...old, ...next })), []);
+  const planning = useMemo(() => [plan, change] as [Plan, typeof change], [plan, change]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const show = useCallback((text: string, bad = false) => setNotice({ id: Date.now(), text, bad }), []);
   useEffect(() => {
@@ -34,14 +51,14 @@ export function AppState({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [notice]);
   return (
-    <WhenContext value={when}>
+    <PlanContext value={planning}>
       <NoticeContext value={show}>
         {children}
         <div className="notice-area" role="status">
           {notice && <button key={notice.id} className={notice.bad ? 'notice bad' : 'notice'} onClick={() => setNotice(null)}>{notice.text}</button>}
         </div>
       </NoticeContext>
-    </WhenContext>
+    </PlanContext>
   );
 }
 
@@ -117,4 +134,18 @@ export function useNow(intervalMs = 15_000): number {
     return () => clearInterval(timer);
   }, [intervalMs]);
   return now;
+}
+
+// ---- Sää ja valo ----
+/** Tuuliennuste. Tyhjä, jos ennustetta ei saada: silloin tuulesta ei sanota mitään. */
+export function useWind(): WindHour[] {
+  const { data } = useQuery({ queryKey: ['wind'], queryFn: () => api<{ hours: WindHour[] }>('GET', '/wind'), staleTime: 20 * 60_000, refetchInterval: 30 * 60_000 });
+  return data?.hours ?? NO_WIND;
+}
+const NO_WIND: WindHour[] = [];
+
+/** Näkymä tummuu auringon mukana. */
+export function useLight(): void {
+  const light = lightAt(new Date(useNow(60_000)));
+  useEffect(() => { document.documentElement.dataset.light = light; }, [light]);
 }

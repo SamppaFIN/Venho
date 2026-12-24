@@ -12,6 +12,7 @@ import { authRoutes } from './routes/auth.ts';
 import { boatRoutes } from './routes/boats.ts';
 import { bookingRoutes } from './routes/bookings.ts';
 import { deviceRoutes } from './routes/device.ts';
+import { currentWind } from './wind.ts';
 
 export function createApp(options = { loginLimit: 20 }): Express {
   const app = express();
@@ -37,6 +38,7 @@ export function createApp(options = { loginLimit: 20 }): Express {
   const api = express.Router();
   api.use(express.json({ limit: '50kb' }), loadUser);
   api.get('/stream', openStream);
+  api.get('/wind', async (_req, res) => void res.json({ hours: await currentWind() }));
   api.use('/auth', authRoutes({ login: options.loginLimit }));
   api.use(boatRoutes());
   api.use(bookingRoutes());

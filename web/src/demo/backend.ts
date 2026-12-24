@@ -3,6 +3,7 @@ import { distanceM, validHome, type LatLng } from '../../../shared/geo.ts';
 import { HOUR, MAX_BOOKING_DAYS, totalCents } from '../../../shared/pricing.ts';
 import { MOVED_RADIUS_M, RETURN_RADIUS_M } from '../../../shared/rules.ts';
 import { stepBoat, TICK_MS, type SimBoat, type SimGoal } from '../../../shared/simMotion.ts';
+import { fetchWind } from '../../../shared/wind.ts';
 import type { AlertKind, Boat, BoatInput, Booking, LockState, MyBoat, User } from '../api.ts';
 
 /**
@@ -234,6 +235,8 @@ const routes: [method: string, path: RegExp, handler: Handler][] = [
   }],
   ['POST', /^\/auth\/logout$/, () => { state.userId = null; }],
   ['POST', /^\/demo\/reset$/, () => { const { userId } = state; state = seed(); state.userId = userId; photos.clear(); sims.clear(); }],
+  // Ennuste on demossakin oikea. Ilman sitä käyttöliittymä jättää tuulen mainitsematta.
+  ['GET', /^\/wind$/, async () => ({ hours: await fetchWind().catch(() => []) })],
   ['GET', /^\/boats$/, (_m, _b, q) => {
     const [from, to] = q.has('from') ? [new Date(q.get('from')!).getTime(), new Date(q.get('to')!).getTime()] : [undefined, undefined];
     return { boats: state.boats.filter((b) => b.listed && b.lock).map((b) => publicBoat(b, from, to)) };

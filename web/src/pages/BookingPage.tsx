@@ -1,126 +1,207 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
-import { distanceM } from '../../../shared/geo.ts';
-import { api, type Booking, type BookingDetails } from '../api.ts';
-import { ALERT, cap, CONDITION, euros, meters, range, span, time } from '../format.ts';
+import { distanceM, type LatLng } from '../../../shared/geo.ts';
+import { RETURN_RADIUS_M } from '../../../shared/rules.ts';
+import { nextSunset } from '../../../shared/sun.ts';
+import { reachM, returnMinutes } from '../../../shared/trip.ts';
+import { windAdvice, windAt } from '../../../shared/wind.ts';
+import { api, type BoatDetails, type Booking, type BookingDetails } from '../api.ts';
+import { ago, CONDITION, euros, meters, range, span, time } from '../format.ts';
+import { startWord } from '../plan.ts';
 import { useScene } from '../shell.tsx';
-import { useAction, useNow } from '../state.tsx';
-import { Score } from '../ui.tsx';
+import { useAction, useNow, usePlan, useWind } from '../state.tsx';
+import { HoldLock, Score } from '../ui.tsx';
+
+const MIN = 60_000;
+/** Tätä vanhempi sijainti kerrotaan vanhaksi. */
+const STALE_MS = 5 * MIN;
+const hm = (t: number) => time(new Date(t));
 
 export function BookingPage() {
   const id = Number(useParams().id);
   const queries = useQueryClient();
   const now = useNow(5000);
   const [run, busy] = useAction();
+  const wind = useWind();
+  const [, change] = usePlan();
+  // Varattu vene ei saa jäädä seuraavan suunnitelman toiveeksi.
+  useEffect(() => { change({ boatId: null }); }, [change]);
   const { data, error } = useQuery({ queryKey: ['booking', id], queryFn: () => api<BookingDetails>('GET', `/bookings/${id}`) });
   const k = data?.booking;
   const home = k && { lat: k.homeLat, lng: k.homeLng };
+  const reach = k?.status === 'active' ? reachM((new Date(k.endsAt).getTime() - now) / MIN) : Infinity;
+  const water = k?.status === 'active';
+  // Vaiheen vaihtuessa kartta ja uusi lause näkyviin.
+  useEffect(() => { window.scrollTo(0, 0); }, [k?.status]);
   useScene(
     k && home ? {
+      big: water ?? false,
       area: { ...home, radiusM: k.radiusM },
-      ...(k.position ? { live: [{ ...k.position, id: k.boatId, name: k.boatName, alarm: k.alerts.includes('outside') }], track: data.track } : {}),
-      focus: { key: `booking-${id}`, points: [home], radiusM: k.radiusM },
+      ...(reach < k.radiusM ? { reachM: reach } : {}),
+      live: [{ ...(k.position ?? home), id: k.boatId, name: k.boatName, alarm: k.alerts.includes('outside'), heading: heading(data.track) }],
+      ...(water ? { track: data.track } : {}),
+      focus: { key: `booking-${id}-${water}`, points: [home], radiusM: water ? k.radiusM : 260 },
     } : {},
-    [data],
+    [data, Math.round(reach / 25)],
   );
   if (error) return <><Link to="/varaukset" className="back">← Varaukset</Link><p className="error">{error.message}</p></>;
   if (!k || !home) return <p className="muted">Haetaan varausta…</p>;
 
   const refresh = () => Promise.all(['booking', 'bookings', 'boats', 'boat'].map((key) => queries.invalidateQueries({ queryKey: [key] })));
   const act = async (what: string, done?: string) => { await run(() => api('POST', `/bookings/${id}/${what}`), done); await refresh(); };
-  const started = now >= new Date(k.startsAt).getTime();
-  const left = new Date(k.endsAt).getTime() - now;
-  const away = k.position ? distanceM(k.position, home) : null;
+  const starts = new Date(k.startsAt).getTime();
+  const contact = k.ownerPhone && <a className="btn" href={`tel:${k.ownerPhone.replace(/[^\d+]/g, '')}`}>Soita omistajalle</a>;
+  const cancel = <button className="btn" disabled={busy} onClick={() => confirm('Perutaanko varaus?') && act('cancel', 'Varaus peruttu')}>Peru varaus</button>;
+  const directions = <a className="btn" href={`https://www.google.com/maps/dir/?api=1&destination=${k.homeLat},${k.homeLng}`} target="_blank" rel="noreferrer">Reitti rantaan</a>;
 
   return (
     <>
-      <Link to="/varaukset" className="back">← Varaukset</Link>
-      <h1>{k.boatName}</h1>
-      <p className="muted">{k.place} · {range(k.startsAt, k.endsAt)}</p>
-      {k.alerts.map((a) => <p key={a} className="alarm" role="alert">{ALERT[a]}. {a === 'outside' ? 'Käänny takaisin. Omistaja näkee veneen sijainnin.' : 'Palauta vene tai soita omistajalle.'}</p>)}
+      {k.status === 'confirmed' && (now < starts
+        ? <Moment say={`${k.boatName} odottaa sinua ${startWord(new Date(k.startsAt))}.`} sub={`${k.place}. Lukko avautuu ${span(starts - now)} päästä. Muuta ei tarvitse tehdä.`}><div className="actions">{directions}{cancel}</div></Moment>
+        : (
+          <Moment say={`${k.boatName} on valmiina.`} sub={`${k.place}. Kun olet veneen vieressä, pidä sormea lukolla.`}>
+            <HoldLock open={false} label="Avaa lukko" busy={busy} onDone={() => act('unlock')} />
+            <div className="actions">{directions}{cancel}</div>
+          </Moment>
+        ))}
+      {k.status === 'active' && k.lock && <OnWater k={k} track={data.track} home={home} now={now} busy={busy} act={act} contact={contact} advice={(() => { const w = windAt(wind, new Date(now)); return w ? windAdvice(w, true) : ''; })()} />}
+      {k.status === 'completed' && <Ashore k={k} onDone={refresh} />}
+      {k.status === 'cancelled' && <Moment say="Varaus on peruttu." sub=""><Link className="btn primary big" to="/">Etsi toinen vene</Link></Moment>}
+      {k.status === 'expired' && <Moment say="Reissu jäi väliin." sub="Vuokra-aika päättyi, eikä venettä otettu käyttöön."><Link className="btn primary big" to="/">Uusi reissu</Link></Moment>}
 
-      {k.status === 'confirmed' && (
-        <section className="lock-box">
-          <p className="lock-state">{started ? 'Vene on valmiina' : `Alkaa ${span(new Date(k.startsAt).getTime() - now)} päästä`}</p>
-          <p>{started ? 'Avaa lukko, kun olet veneen vieressä.' : `Lukko avautuu puhelimella klo ${time(k.startsAt)} alkaen.`}</p>
-          <button className="btn primary wide" disabled={!started || busy} onClick={() => act('unlock')}>Avaa lukko</button>
-          <button className="btn wide" disabled={busy} onClick={() => confirm('Perutaanko varaus?') && act('cancel', 'Varaus peruttu')}>Peru varaus</button>
-        </section>
-      )}
-
-      {k.status === 'active' && k.lock && <Active k={k} left={left} away={away} busy={busy} act={act} />}
-
-      {k.status === 'completed' && (
-        <>
-          <p className="done">Vene palautettu{k.returnedAt && ` klo ${time(k.returnedAt)}`}. Kiitos!</p>
-          {k.reviewed ? <p className="muted">Olet arvioinut tämän vuokrauksen.</p> : <ReviewForm id={id} onDone={refresh} />}
-        </>
-      )}
-      {k.status === 'cancelled' && <p>Varaus on peruttu. <Link to="/">Etsi toinen vene</Link></p>}
-      {k.status === 'expired' && <p>Vuokra-aika päättyi, eikä venettä otettu käyttöön.</p>}
-
-      {k.paymentInfo !== null && (
-        <>
-          <h2>Maksu</h2>
-          <p><strong>{euros(k.totalCents)}</strong> suoraan omistajalle.</p>
-          <p>{k.paymentInfo || 'Sovi maksutavasta omistajan kanssa.'}</p>
-          <h2>Omistaja</h2>
-          <p>{k.ownerName}{k.ownerPhone && <>, <a href={`tel:${k.ownerPhone.replace(/[^\d+]/g, '')}`}>{k.ownerPhone}</a></>}</p>
-        </>
-      )}
-      <p><Link to={`/vene/${k.boatId}`}>Näytä veneen tiedot</Link></p>
+      <details>
+        <summary>Varauksen tiedot</summary>
+        <p>{k.boatName}, {k.place}<br />{range(k.startsAt, k.endsAt)}</p>
+        {k.paymentInfo !== null && <p><strong>{euros(k.totalCents)}</strong> suoraan omistajalle. {k.paymentInfo || 'Sovi maksutavasta omistajan kanssa.'}</p>}
+        <p>Omistaja {k.ownerName}{k.ownerPhone && `, ${k.ownerPhone}`}</p>
+        {k.lock && k.lock.battery !== null && <p>Lukon akku {k.lock.battery} %</p>}
+        <p><Link to={`/vene/${k.boatId}`}>Veneen tiedot</Link> · <Link to="/varaukset">Kaikki varaukset</Link></p>
+      </details>
     </>
   );
 }
 
-function Active({ k, left, away, busy, act }: { k: Booking; left: number; away: number | null; busy: boolean; act: (what: string, done?: string) => Promise<void> }) {
-  const lock = k.lock!;
-  const [run, moving] = useAction();
-  const waiting = lock.state !== lock.desiredState;
-  const open = lock.desiredState === 'unlocked';
-  const atHome = away !== null && away <= 100;
-  const move = (goal: string, text: string) => run(() => api('POST', `/demo/bookings/${k.id}/move`, { goal }), text);
+function heading(track: LatLng[]): number {
+  const [a, b] = [track.at(-2), track.at(-1)];
+  if (!a || !b || (a.lat === b.lat && a.lng === b.lng)) return 200;
+  return (Math.atan2((b.lng - a.lng) * Math.cos((a.lat * Math.PI) / 180), b.lat - a.lat) * 180) / Math.PI;
+}
+
+function Moment({ say, sub, alarm = false, children }: { say: string; sub: ReactNode; alarm?: boolean; children?: ReactNode }) {
   return (
-    <section className={`lock-box ${waiting ? 'waiting' : lock.state}`}>
-      <p className="lock-state" aria-live="polite">{waiting ? (open ? 'Lukko avautuu…' : 'Lukko sulkeutuu…') : lock.state === 'unlocked' ? 'Lukko on auki' : 'Lukko on kiinni'}</p>
-      <dl className="specs">
-        <div><dt>{left >= 0 ? 'Aikaa jäljellä' : 'Myöhässä'}</dt><dd>{span(Math.abs(left))}</dd></div>
-        <div><dt>Kotirantaan</dt><dd>{away === null ? '–' : meters(away)}</dd></div>
-        <div><dt>Lukon akku</dt><dd>{lock.battery === null ? '–' : `${lock.battery} %`}</dd></div>
-      </dl>
-      <button className={atHome ? 'btn primary wide' : 'btn wide'} disabled={busy} onClick={() => act('return', 'Vene palautettu')}>Palauta vene</button>
-      <button className="btn wide" disabled={busy || waiting} onClick={() => act(open ? 'lock' : 'unlock')}>{open ? 'Lukitse tauon ajaksi' : 'Avaa lukko'}</button>
-      <p className="hint">{atHome ? 'Olet kotirannassa. Kiinnitä vene ja lukko, ja paina sitten Palauta vene.' : 'Palautus onnistuu, kun vene on alle 100 metrin päässä kotirannasta.'}</p>
-      {k.demo && (
-        <div className="demo">
-          <p>Demo: vene liikkuu itsestään nopeutettuna. Ohjaa sitä tästä.</p>
-          <button className="btn small" disabled={moving} onClick={() => move('home', 'Vene palaa kotirantaan')}>Palaa rantaan</button>
-          <button className="btn small" disabled={moving} onClick={() => move('outside', 'Vene lähtee alueen ulkopuolelle')}>Poistu alueelta</button>
-          <button className="btn small" disabled={moving} onClick={() => move('lake', 'Vene soutelee alueella')}>Soutele</button>
-        </div>
-      )}
-    </section>
+    <>
+      <h1 className={alarm ? 'say alarm' : 'say'} aria-live={alarm ? 'assertive' : 'polite'}>{say}</h1>
+      {sub && <p className="muted">{sub}</p>}
+      {children}
+    </>
   );
 }
 
-function ReviewForm({ id, onDone }: { id: number; onDone: () => Promise<unknown> }) {
-  const [rating, setRating] = useState(0);
+/** Vesillä näytetään yksi asia kerrallaan: ensin vaara, sitten kiire, muuten viimeinen kääntymishetki. */
+function OnWater({ k, track, home, now, busy, act, contact, advice }: {
+  k: Booking; track: LatLng[]; home: LatLng; now: number; busy: boolean; act: (what: string, done?: string) => Promise<void>; contact: ReactNode; advice: string;
+}) {
+  const lock = k.lock!;
+  const ends = new Date(k.endsAt).getTime();
+  const away = k.position ? distanceM(k.position, home) : null;
+  const need = returnMinutes(away ?? 0);
+  const turn = ends - need * MIN;
+  const spare = (turn - now) / MIN;
+  const atHome = away !== null && away <= RETURN_RADIUS_M;
+  const been = track.some((p) => distanceM(p, home) > RETURN_RADIUS_M);
+  const outside = k.alerts.includes('outside');
+  const open = lock.desiredState === 'unlocked';
+  const old = now - new Date(lock.seenAt).getTime() > STALE_MS;
+  const sunset = nextSunset(new Date(now));
+  const dusk = sunset && sunset.getTime() - now < 3 * 60 * MIN ? ` Aurinko laskee klo ${time(sunset)}.` : '';
+  const demo = k.demo && <DemoRow id={k.id} />;
+  const pause = open && <button className="btn" disabled={busy} onClick={() => act('lock')}>Lukitse tauon ajaksi</button>;
+  const bring = atHome && open && <button className="btn" disabled={busy} onClick={() => act('return')}>Palauta vene</button>;
+
+  if (lock.state !== lock.desiredState) return <Moment say={open ? 'Lukko avautuu…' : 'Lukko sulkeutuu…'} sub="" />;
+  if (!open) {
+    return (
+      <Moment say="Vene on lukossa tauon ajan." sub={`Takaisin kotirannassa viimeistään klo ${hm(ends)}.`}>
+        <HoldLock open={false} label="Avaa lukko" busy={busy} onDone={() => act('unlock')} />
+        {atHome && <button className="btn" disabled={busy} onClick={() => act('return')}>Palauta vene</button>}
+      </Moment>
+    );
+  }
+  if (atHome && been) {
+    return (
+      <Moment say={`Kiinnitä ${k.boatName} laituriin.`} sub="Pidä sitten sormea lukolla. Vuokraus päättyy siihen.">
+        <HoldLock open label="Sulje lukko ja palauta" busy={busy} onDone={() => act('return')} />
+        {demo}
+      </Moment>
+    );
+  }
+  const far = away === null ? 'Sijaintia ei saada juuri nyt.' : away <= RETURN_RADIUS_M ? `Takaisin viimeistään klo ${hm(ends)}.` : `Rantaan ${meters(away)}, noin ${Math.max(1, Math.round(need))} min.`;
+  const age = old ? ` Sijainti on vanha (${ago(lock.seenAt, now)}).` : '';
+  const say = outside ? 'Olet alueen ulkopuolella. Käänny takaisin.'
+    : now > ends ? `Olet myöhässä ${span(now - ends)}. Tule rantaan.`
+    : spare < 0 ? `Käänny nyt. Myöhästyt noin ${Math.ceil(-spare)} min.`
+    : spare < 8 ? 'Käänny nyt kotiin.'
+    : !been ? 'Hyvää matkaa.'
+    : `Käänny viimeistään klo ${hm(turn)}.`;
+  const alarm = outside || spare < 0;
+  return (
+    <Moment say={say} alarm={alarm} sub={<>{!been && advice ? `${advice} ` : ''}{far}{outside ? ' Omistaja näkee veneen sijainnin.' : dusk}{age}</>}>
+      <div className="actions">{pause}{bring}{alarm && contact}</div>
+      {demo}
+    </Moment>
+  );
+}
+
+function DemoRow({ id }: { id: number }) {
+  const [run, moving] = useAction();
+  const move = (goal: string) => run(() => api('POST', `/demo/bookings/${id}/move`, { goal }));
+  return (
+    <div className="demo">
+      <p>Demo: vene liikkuu itsestään, nopeutettuna.</p>
+      <button className="btn small" disabled={moving} onClick={() => move('home')}>Rantaan</button>
+      <button className="btn small" disabled={moving} onClick={() => move('outside')}>Ulos alueelta</button>
+      <button className="btn small" disabled={moving} onClick={() => move('lake')}>Soutele</button>
+    </div>
+  );
+}
+
+/** Palautuksen jälkeen: pitikö luvattu kunto, ja millainen reissu oli. */
+function Ashore({ k, onDone }: { k: Booking; onDone: () => Promise<unknown> }) {
+  const { data, isPending } = useQuery({ queryKey: ['boat', k.boatId], queryFn: () => api<BoatDetails>('GET', `/boats/${k.boatId}`), enabled: !k.reviewed, retry: false });
+  const promised = data?.boat.condition;
   const [condition, setCondition] = useState(0);
+  const [differs, setDiffers] = useState(false);
+  const [rating, setRating] = useState(0);
   const [comment, setComment] = useState('');
   const [run, busy] = useAction();
+  const paid = `${euros(k.totalCents)} suoraan omistajalle.`;
+  if (k.reviewed) return <Moment say="Kiitos!" sub={`Arviosi auttaa seuraavaa soutajaa. ${paid}`}><Link className="btn primary big" to="/">Uusi reissu</Link></Moment>;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (await run(() => api('POST', `/bookings/${id}/review`, { rating, condition, comment }), 'Arvostelu julkaistu')) await onDone();
+    if (await run(() => api('POST', `/bookings/${k.id}/review`, { rating, condition, comment }))) await onDone();
   };
+  const back = k.returnedAt ? `Perillä klo ${time(k.returnedAt)}.` : 'Perillä.';
+  if (!condition && !differs && promised) {
+    return (
+      <Moment say={`${back} ${paid}`} sub={`Omistaja lupasi: kunto ${CONDITION[promised]!.toLowerCase()}. Pitikö se paikkansa?`}>
+        <div className="actions">
+          <button className="btn primary big" onClick={() => setCondition(promised)}>Piti</button>
+          <button className="btn big" onClick={() => setDiffers(true)}>Ei ihan</button>
+        </div>
+      </Moment>
+    );
+  }
+  if (isPending) return <Moment say={`${back} ${paid}`} sub="" />;
   return (
-    <form onSubmit={submit}>
-      <h2>Millainen vene oli?</h2>
-      <Score label="Arvosana" value={rating} onChange={setRating} />
-      <Score label="Veneen kunto" value={condition} onChange={setCondition} words={CONDITION} />
-      <label className="field"><span>Arvostelu (ei pakollinen)</span><textarea rows={4} maxLength={1500} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
-      <button className="btn primary" disabled={busy || !rating || !condition}>Julkaise arvostelu</button>
-      <p className="hint">{cap('etunimesi näkyy arvostelun yhteydessä.')}</p>
-    </form>
+    <Moment say={`${back} ${paid}`} sub="">
+      <form onSubmit={submit}>
+        {(differs || !promised) && <Score label="Millainen kunto oli?" value={condition} onChange={setCondition} words={CONDITION} />}
+        <Score label="Entä reissu?" value={rating} onChange={setRating} />
+        <label className="field"><span>{differs ? 'Mikä oli pielessä?' : 'Terveiset seuraavalle'} (ei pakollinen)</span><textarea rows={3} maxLength={1500} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
+        <button className="btn primary big" disabled={busy || !rating || !condition}>Valmis</button>
+        <p className="hint">Etunimesi näkyy arvostelun yhteydessä.</p>
+      </form>
+    </Moment>
   );
 }
