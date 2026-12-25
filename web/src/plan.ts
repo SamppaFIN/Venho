@@ -73,12 +73,17 @@ function num(w: string): number {
 const stems = (b: { name: string; place: string }) => `${b.name} ${b.place}`.toLowerCase().split(/[^a-zåäö-]+/)
   .filter((w) => w.length > 3 && !/^ven[eh]/.test(w)).map((w) => w.slice(0, Math.max(4, w.length - 2)));
 
-export interface Understood { plan: Partial<Plan>; words: string[] }
+/** Sanat, joista ei tarvitse huomauttaa, vaikka ne eivät vaikuta ehdotukseen. */
+const FILLER = /^(ja|tai|sekä|että|jos|kun|niin|noin|vain|vaan|vielä|ehkä|vaikka|kiitos|moi|hei|on|olisi|ois|ollaan|olemme|olen|mu[nl].*|minu.*|minä|mä|me|meit?[äi].*|meidän|meille|halu.*|tarvi.*|tarvits.*|pitäi.*|vois.*|sais.*|jo[kt]a?[iu]n?.*|sopiv.*|ven[eh].*|soutu.*|soute.*|souta.*|läht.*|lähd.*|reissu.*|retk.*|ajelu.*|vesill.*|järve.*|vuokra.*|vara[at].*|klo|kello|viimeistään|aikaan|asti|alkaen|muk(aan|ana)|mielellään|kanssa|kunto.*|vuoro.*)$/;
+
+/** notes: mitä toiveesta jäi huomiotta. */
+export interface Understood { plan: Partial<Plan>; words: string[]; notes: string[] }
 /** Palauttaa 'past', jos toivottu aika on jo mennyt, ja null, jos tekstistä ei saa mitään irti. */
 export function understand(text: string, boats: { id: number; name: string; place: string }[], now = new Date()): Understood | 'past' | null {
-  let s = ` ${text.toLowerCase().replace(/[,;!?]/g, ' ').replace(/\.(?!\d)/g, ' ')} `;
+  let s = ` ${text.toLowerCase().replace(/(?<!\d),|,(?!\d)|[;!?]/g, ' ').replace(/\.(?!\d)/g, ' ')} `;
   const plan: Partial<Plan> = {};
   const words: string[] = [];
+  const notes: string[] = [];
   const eat = (re: RegExp) => {
     const m = re.exec(s);
     if (m) s = `${s.slice(0, m.index)} ${s.slice(m.index + m[0].length)}`;
@@ -89,6 +94,10 @@ export function understand(text: string, boats: { id: number; name: string; plac
   if (boat) for (const stem of stems(boat)) eat(new RegExp(` ${stem}${W}`));
 
   if (/\s(?:eilen|eili[a-zåäö]*|toissapäiv[a-zåäö]*|viime)(?=\s)/.test(s)) return 'past';
+  const price = eat(new RegExp(`\\s(?:(?:alle|alta|max|maks${W}|enintään|korkeintaan)\\s+)?(?:\\d+(?:[.,]\\d+)?\\s*(?:€|e(?=\\s)|eur${W})|${NUM}\\s+eur${W})(?:\\s*/\\s*(?:h|t|tunti)|\\s+tun(?:ti|nilta|nissa))?(?=\\s)`));
+  const children = /\s(?:laps|last)/.test(s);
+  const vests = eat(new RegExp(`\\s[a-zåäö]*liiv${W}(?:\\s+(?:kaikille|lapsille|lapselle))?`));
+
   let days: number | null = null;
   let today = false;
   if (eat(new RegExp(`\\sylihuomen${W}`))) days = 2;
@@ -112,7 +121,7 @@ export function understand(text: string, boats: { id: number; name: string; plac
     if (today && d.getTime() - now.getTime() > 86_400_000) return 'past';
     plan.start = d;
     words.push(startWord(d));
-  } else if (today || /\s(nyt|heti)\s/.test(s)) {
+  } else if (eat(/\s(nyt|heti)(?=\s)/) || today) {
     plan.start = null;
     words.push('nyt');
   }
@@ -134,17 +143,22 @@ export function understand(text: string, boats: { id: number; name: string; plac
 
   let people = 0;
   for (let m; (m = eat(new RegExp(`\\s${NUM}\\s+${PEOPLE}|\\s(\\d+)(?:hlö|hengelle)`)));) people += num((m[1] ?? m[2])!);
-  if (!people && /\sperhe/.test(s)) people = 4;
-  if (!people && /\syksin/.test(s)) people = 1;
-  if (!people && /\skaksin|\skahdestaan|\skahdelleen/.test(s)) people = 2;
+  if (eat(new RegExp(`\\sperhe${W}`)) && !people) people = 4;
+  if (eat(new RegExp(`\\syksin${W}`)) && !people) people = 1;
+  if (eat(/\s(?:kaksin|kahdestaan|kahdelleen)(?=\s)/) && !people) people = 2;
   if (!people) { const m = eat(new RegExp(`\\s${NUM}(?=\\s)`)); if (m) people = num(m[1]!); }
   if (people) {
     plan.people = Math.max(1, people);
     words.push(peopleWord(plan.people));
   }
 
-  const pref = ([['cheap', /\s(hal[pv]|edulli)/], ['best', /\s(paras|parha|parem|hyvä|hieno|siisti)/], ['near', /\slähi[nm]|\slähe[li]/]] as const).find(([, re]) => re.test(s));
-  if (pref) { plan.pref = pref[0]; words.push(PREFS[pref[0]].toLowerCase()); }
+  const pref = ([['cheap', 'hal[pv]|edulli'], ['best', 'paras|parha|parem|hyvä|hieno|siisti'], ['near', 'lähi[nm]|lähe[li]']] as const).find(([, re]) => eat(new RegExp(`\\s(?:${re})${W}`)));
+  if (pref || price) { plan.pref = pref?.[0] ?? 'cheap'; words.push(PREFS[plan.pref].toLowerCase()); }
+  if (price) notes.push('Hintarajaa en osaa vielä noudattaa.');
+  if (vests) { words.push('liivit'); if (children) notes.push('Lasten liivien koot kannattaa varmistaa omistajalta.'); }
   if (boat) { plan.boatId = boat.id; words.push(boat.name); }
-  return words.length ? { plan, words } : null;
+  if (!words.length) return null;
+  const rest = s.split(/\s+/).filter((w) => w && !FILLER.test(w));
+  if (rest.length) notes.push(`Tätä en osannut huomioida: ${rest.join(' ')}.`);
+  return { plan, words, notes };
 }

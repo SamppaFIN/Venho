@@ -91,7 +91,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .top a:focus-visible { outline-color: #fff; outline-offset: -4px; }
 .split { display: flex; flex-direction: column; }
 .map-area { order: -1; position: sticky; top: 0; height: 44dvh; flex: none; isolation: isolate; }
-@media (max-width: 859.98px) { .big .map-area { height: 46dvh; } .small .map-area, .split:has(.hold) .map-area { height: 24dvh; } .split .hold { width: 140px; height: 140px; }
+@media (max-width: 859.98px) { .big .map-area { height: 46dvh; } .small .map-area, .split:has(.hold) .map-area { height: 24dvh; } .big:has(.hold) .map-area { height: 36dvh; } .split .hold { width: 140px; height: 140px; }
   /* Varausnappi pysyy näkyvissä alapalkin yläpuolella, vaikka teksti olisi pitkä. */
   .actions.main { position: sticky; bottom: calc(var(--nav) + env(safe-area-inset-bottom)); z-index: 1; margin-block: -8px; padding-block: 8px; background: var(--bg); } }
 @media (max-width: 859.98px) and (max-height: 700px) { .split:not(.big, .small, :has(.hold)) .map-area { height: 38dvh; } }
@@ -133,13 +133,16 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .tag { position: absolute; transform: translate(-50%, calc(-100% - 7px)); padding: 5px 9px; border-radius: 4px; background: var(--magenta); color: var(--bg); border: 1px solid var(--bg); font-size: 13px; line-height: 1.2; font-weight: 700; white-space: nowrap; cursor: pointer; }
 .tag::before { content: ''; position: absolute; left: -12px; right: -12px; top: -10px; bottom: -12px; }
 .tag::after { content: ''; position: absolute; left: 50%; bottom: -6px; width: 10px; height: 10px; transform: translateX(-50%) rotate(45deg); background: inherit; border: solid var(--bg); border-width: 0 1px 1px 0; }
+.tag.below { transform: translate(-50%, 7px); }
+.tag.below::after { top: -6px; bottom: auto; border-width: 1px 0 0 1px; }
 .tag.rented, .tag.unavailable { background: var(--bg); color: var(--muted); border-color: var(--muted); font-weight: 600; }
 .tag.rented::after, .tag.unavailable::after { border-color: var(--muted); }
-.tag.selected { background: var(--ink); color: var(--bg); border-color: var(--bg); font-size: 15px; }
 .home-pin { position: absolute; width: 14px; height: 14px; transform: translate(-50%, -50%); border: 3px solid var(--magenta); background: var(--bg); border-radius: 50%; }
-.mark { position: absolute; width: 76px; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
+.mark { position: absolute; transform: translate(-50%, -50%); text-align: center; pointer-events: none; }
 .mark svg { display: block; }
-.mark span { position: absolute; left: 50%; top: 60px; transform: translateX(-50%); padding: 1px 7px; background: var(--bg); color: var(--ink); border-radius: 3px; font-size: 13px; line-height: 1.5; font-weight: 700; white-space: nowrap; }
+.mark span { position: absolute; transform: translate(-50%, -50%); padding: 1px 7px; background: var(--bg); color: var(--ink); border-radius: 3px; font-size: 13px; line-height: 1.5; font-weight: 700; white-space: nowrap; }
+.leaflet-marker-icon:focus-visible { outline: none; }
+.leaflet-marker-icon:focus-visible > .tag, .leaflet-marker-icon:focus-visible > .mark span { outline: 3px solid var(--ink); outline-offset: 2px; }
 .mark.outside span { background: var(--bad); color: var(--bg); }
 
 /* ---- Painikkeet ja lomakkeet ---- */
@@ -201,7 +204,6 @@ details > * + * { margin-top: 10px; }
 .hold.open .shackle { transform: translateY(-13px); }
 .hold .slot { stroke: var(--bg); stroke-width: 8; stroke-linecap: round; }
 .hold:disabled { opacity: 0.5; }
-@media (max-width: 480px) { .choices { flex-wrap: nowrap; overflow-x: auto; margin-inline: -16px; padding: 3px 16px; scrollbar-width: none; } .choices button { flex: none; } }
 @media (prefers-reduced-motion: reduce) { .hold .shackle { transition: none; } }
 
 /* ---- Haku ---- */

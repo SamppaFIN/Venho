@@ -11,7 +11,7 @@ const read = (text: string) => {
   if (!r || r === 'past') return r;
   const { start, ...rest } = r.plan;
   const at = start && `${start.getDate()}.${start.getMonth() + 1}. ${start.getHours()}:${String(start.getMinutes()).padStart(2, '0')}`;
-  return { ...rest, ...('start' in r.plan ? { start: at } : {}) };
+  return { ...rest, ...('start' in r.plan ? { start: at } : {}), ...(r.notes.length ? { notes: r.notes } : {}) };
 };
 
 test('vapaa teksti: aika, kesto, väki, toive ja paikka', () => {
@@ -32,6 +32,13 @@ test('vapaa teksti: aika, kesto, väki, toive ja paikka', () => {
     ['Tyynellä viideksi tunniksi', { boatId: 1, hours: 6 }],
     ['kolmelle Laukontorilta heti', { people: 3, boatId: 9, start: null }],
     ['ylihuomenna 3 henkeä 2 päivää', { start: '9.7. 12:00', people: 3, hours: 48 }],
+    ['huomenna klo 14 neljälle alle 5 euroa pelastusliivit lapsille', { start: '8.7. 14:00', people: 4, pref: 'cheap', notes: ['Hintarajaa en osaa vielä noudattaa.', 'Lasten liivien koot kannattaa varmistaa omistajalta.'] }],
+    ['alle 4,50 € tunti', { pref: 'cheap', notes: ['Hintarajaa en osaa vielä noudattaa.'] }],
+    ['alle viiden euron vene kahdelle', { people: 2, pref: 'cheap', notes: ['Hintarajaa en osaa vielä noudattaa.'] }],
+    ['liivit kaikille', {}],
+    ['haluaisin veneen kahdelle sähkömoottorilla', { people: 2, notes: ['Tätä en osannut huomioida: sähkömoottorilla.'] }],
+    ['Moi, me tarvitaan soutuvene huomenna klo 10 kolmelle kiitos!', { start: '8.7. 10:00', people: 3 }],
+    ['25 hengelle', { people: 25 }],
     ['höpö höpö', null],
     ['', null],
   ];

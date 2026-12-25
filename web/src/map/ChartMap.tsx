@@ -103,7 +103,7 @@ function View({ scene }: { scene: Scene }) {
     const bounds = L.latLngBounds(focus.points.map((p) => [p.lat, p.lng]));
     if (focus.radiusM) for (const p of focus.points) bounds.extend(L.latLng(p.lat, p.lng).toBounds(focus.radiusM * 2));
     map.invalidateSize({ animate: false });
-    const fit = () => void map.fitBounds(bounds, { paddingTopLeft: [36, 72], paddingBottomRight: [36, 28], maxZoom: 15, animate: !calm() });
+    const fit = () => void map.fitBounds(bounds, { paddingTopLeft: [36, focus.radiusM ? 72 : 104], paddingBottomRight: [36, focus.radiusM ? 28 : 52], maxZoom: 15, animate: !calm() });
     // Leaflet ohittaa uuden kohdistuksen, jos edellinen zoomaus on vielä kesken.
     if ((map as unknown as { _animatingZoom?: boolean })._animatingZoom) {
       map.once('zoomend', fit);
@@ -122,15 +122,21 @@ function View({ scene }: { scene: Scene }) {
   useEffect(() => {
     if (!follow || !area) return;
     // Katsotaan vasta, kun mahdollinen uusi kohdistus on ehtinyt perille.
-    let timer = setTimeout(function keep() {
+    let timer: ReturnType<typeof setTimeout>;
+    const later = () => { clearTimeout(timer); timer = setTimeout(keep, 350); };
+    const keep = () => {
       if (moved.current) return;
-      if ((map as unknown as { _animatingZoom?: boolean })._animatingZoom) { timer = setTimeout(keep, 350); return; }
+      if ((map as unknown as { _animatingZoom?: boolean })._animatingZoom) return later();
       const { x, y } = map.latLngToContainerPoint(follow);
       const size = map.getSize();
-      if (x > 44 && x < size.x - 44 && y > 68 && y < size.y - 64) return;
-      map.fitBounds(L.latLngBounds([area, follow]), { paddingTopLeft: [70, 92], paddingBottomRight: [70, 84], maxZoom: 15, animate: !calm() });
-    }, 350);
-    return () => clearTimeout(timer);
+      // Ylhäällä ovat kartan napit ja alhaalla lähdetiedot. Matalassa kartassa ylätilasta tingitään.
+      const top = Math.max(20, Math.min(92, size.y - 144));
+      if (x > 44 && x < size.x - 44 && y > top - 20 && y < size.y - 64) return;
+      map.fitBounds(L.latLngBounds([area, follow]), { paddingTopLeft: [70, top], paddingBottomRight: [70, 84], maxZoom: 15, animate: !calm() });
+    };
+    later();
+    map.on('resize', later);
+    return () => { clearTimeout(timer); map.off('resize', later); };
   }, [map, follow?.lat, follow?.lng, follow?.urgent, focus?.key]);
   useEffect(() => { map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>'); }, [map]);
   useMapEvents({ click: (e) => onPick?.({ lat: e.latlng.lat, lng: e.latlng.lng }) });
@@ -140,17 +146,68 @@ function View({ scene }: { scene: Scene }) {
 
 const look = (id: number) => LOOKS[id % LOOKS.length]!;
 
-function boatIcon(boat: Boat, selected: boolean) {
-  if (selected) return L.divIcon({ className: '', html: `<div class="mark">${boatMark(look(boat.id), 200, 76)}<span>${escape(boat.name)}</span></div>`, iconSize: [0, 0] });
-  const label = boat.status === 'available' ? `${euros(boat.hourlyCents)}/h` : STATUS[boat.status];
-  return L.divIcon({ className: '', html: `<div class="tag ${boat.status}${selected ? ' selected' : ''}">${escape(label)}</div>`, iconSize: [0, 0] });
+type Box = [left: number, top: number, right: number, bottom: number];
+const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+const hullBox = (p: L.Point, size: number): Box => [p.x - size * 0.3, p.y - size * 0.42, p.x + size * 0.3, p.y + size * 0.42];
+const tagBox = (p: L.Point, below = false): Box => (below ? [p.x - 34, p.y, p.x + 34, p.y + 38] : [p.x - 34, p.y - 38, p.x + 34, p.y]);
+
+/** Nimilappu veneen alle, päälle tai sivulle: ensimmäinen paikka, jossa se ei osu muihin. */
+function namePlace(name: string, p: L.Point, size: number, others: Box[]) {
+  const [w, r] = [name.length * 8 + 16, size / 2];
+  const spots = ([[0, r - 5], [0, -r - 6], [r + w / 2 - 4, 0], [-r - w / 2 + 4, 0]] as const).map(([dx, dy]) => {
+    const box: Box = [p.x + dx - w / 2, p.y + dy - 11, p.x + dx + w / 2, p.y + dy + 11];
+    return { dx, dy, box, bad: others.reduce((sum, o) => sum + overlap(box, o), 0) };
+  });
+  return spots.reduce((best, s) => (s.bad < best.bad ? s : best));
+}
+const markIcon = (id: number, name: string, at: { dx: number; dy: number }, { size = 76, heading = 200, alarm = false } = {}) => L.divIcon({
+  className: '', iconSize: [0, 0],
+  html: `<div class="mark${alarm ? ' outside' : ''}" style="width:${size}px">${boatMark(look(id), heading, size)}<span style="left:${size / 2 + at.dx}px;top:${size / 2 + at.dy}px">${escape(name)}</span></div>`,
+});
+const tagIcon = (boat: Boat, below: boolean) => L.divIcon({
+  className: '', iconSize: [0, 0],
+  html: `<div class="tag ${boat.status}${below ? ' below' : ''}">${escape(boat.status === 'available' ? `${euros(boat.hourlyCents)}/h` : STATUS[boat.status])}</div>`,
+});
+
+/** Vuokrattavat veneet: valittu piirretään, muista näkyy hinta. */
+function ForRent({ boats, selectedId, onSelect }: { boats: Boat[]; selectedId: number | undefined; onSelect: Scene['onSelect'] }) {
+  const map = useMap();
+  const zoom = useZoom();
+  const px = (b: LatLng) => map.project([b.lat, b.lng], zoom);
+  const picked = boats.find((b) => b.id === selectedId);
+  const hull = picked && hullBox(px(picked), 76);
+  // Hintalappu kääntyy pisteensä alapuolelle, jos se muuten peittäisi valitun veneen.
+  const isBelow = (b: Boat) => !!hull && overlap(tagBox(px(b), true), hull) < overlap(tagBox(px(b)), hull);
+  return boats.map((b) => {
+    const chosen = b === picked;
+    const icon = chosen ? markIcon(b.id, b.name, namePlace(b.name, px(b), 76, boats.filter((o) => o !== b).map((o) => tagBox(px(o), isBelow(o))))) : tagIcon(b, isBelow(b));
+    return (
+      <Marker key={b.id} position={[b.lat, b.lng]} icon={icon} title={`${b.name}, ${b.place}`} alt={`${b.name}, ${b.place}: ${STATUS[b.status]}`}
+        zIndexOffset={chosen ? 2000 : b.status === 'available' ? 1000 : 0}
+        eventHandlers={{
+          click: () => onSelect?.(b.id),
+          keydown: ({ originalEvent: e }) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect?.(b.id); } },
+          // Sarkaimella valittu lappu kokonaan näkyviin, ei vain sen piste.
+          keyup: () => void map.panInside([b.lat, b.lng], { paddingTopLeft: [60, 100], paddingBottomRight: [60, 60] }),
+        }} />
+    );
+  });
+}
+
+/** Elävät veneet. Hälyttävä vene on suurin ja päällimmäisenä, ja sen nimi saa paikan ensin. */
+function Live({ boats }: { boats: NonNullable<Scene['live']> }) {
+  const map = useMap();
+  const zoom = useZoom();
+  const all = [...boats].sort((a, b) => Number(b.alarm) - Number(a.alarm)).map((b) => ({ ...b, size: b.alarm || boats.length === 1 ? 76 : 54, p: map.project([b.lat, b.lng], zoom) }));
+  const names: Box[] = [];
+  return all.map((b) => {
+    const at = namePlace(b.name, b.p, b.size, [...names, ...all.filter((o) => o !== b).map((o) => hullBox(o.p, o.size))]);
+    names.push(at.box);
+    return <Marker key={b.id} position={[b.lat, b.lng]} icon={markIcon(b.id, b.name, at, b)} zIndexOffset={b.alarm ? 6000 : 3000} interactive={false} keyboard={false} />;
+  });
 }
 
 const pinIcon = L.divIcon({ className: '', html: '<div class="home-pin"></div>', iconSize: [0, 0] });
-const liveIcon = (id: number, name: string, alarm: boolean, heading: number) => L.divIcon({
-  className: '', iconSize: [0, 0],
-  html: `<div class="mark${alarm ? ' outside' : ''}">${boatMark(look(id), heading, 76)}<span>${escape(name)}</span></div>`,
-});
 
 function Controls({ streets, onStreets, me, onMe }: { streets: boolean; onStreets: () => void; me: LatLng | null; onMe: (p: LatLng) => void }) {
   const map = useMap();
@@ -198,12 +255,8 @@ export function ChartMap({ scene, me, onMe }: { scene: Scene; me: LatLng | null;
       {scene.track && scene.track.length > 1 && <Polyline positions={scene.track} interactive={false} pathOptions={{ color: 'var(--ink)', weight: 2.5, opacity: 0.75 }} />}
       {scene.route && <Polyline positions={scene.route} interactive={false} pathOptions={{ color: 'var(--ink)', weight: 2.5, opacity: 0.7, dashArray: '1 8' }} />}
       {area && scene.reachM !== undefined && <Circle center={area} radius={scene.reachM} interactive={false} pathOptions={{ color: 'var(--ink)', weight: 2, dashArray: '3 7', fill: false }} />}
-      {scene.boats?.map((b) => (
-        <Marker key={b.id} position={[b.lat, b.lng]} icon={boatIcon(b, b.id === scene.selectedId)} title={`${b.name}, ${b.place}`}
-          alt={`${b.name}, ${b.place}: ${STATUS[b.status]}`} zIndexOffset={b.id === scene.selectedId ? 2000 : b.status === 'available' ? 1000 : 0}
-          eventHandlers={{ click: () => scene.onSelect?.(b.id) }} />
-      ))}
-      {scene.live?.map((b) => <Marker key={`live-${b.id}`} position={[b.lat, b.lng]} icon={liveIcon(b.id, b.name, b.alarm, b.heading ?? 200)} zIndexOffset={3000} interactive={false} keyboard={false} />)}
+      {scene.boats && <ForRent boats={scene.boats} selectedId={scene.selectedId} onSelect={scene.onSelect} />}
+      {scene.live && <Live boats={scene.live} />}
       {me && <CircleMarker center={me} radius={7} interactive={false} pathOptions={{ color: '#fff', weight: 3, fillColor: '#1668b8', fillOpacity: 1 }} />}
     </MapContainer>
   );

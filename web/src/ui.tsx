@@ -23,7 +23,7 @@ export function BoatImage({ photoId, boatId, alt = '' }: { photoId: number | nul
 export function Stars({ value, count }: { value: number | null; count?: number }) {
   if (value === null) return <span className="muted">Ei vielä arvosteluja</span>;
   const text = value.toLocaleString('fi-FI', { maximumFractionDigits: 1 });
-  return <span className="stars" aria-label={`Arvosana ${text} / 5`}><b aria-hidden="true">★</b> {text}{count !== undefined && <span className="muted"> ({count})</span>}</span>;
+  return <span className="stars" aria-label={`Arvosana ${text} / 5`}><b aria-hidden="true">★</b>{`\u00a0${text}`}{count !== undefined && <span className="muted"> ({count})</span>}</span>;
 }
 
 /** Kunto viiden lankun palkkina, luku ja sana mukana, ettei tieto jää värin varaan. */

@@ -67,7 +67,7 @@ export function Browse() {
     change({ boatId: null, pref: '', ...got.plan });
     setSkipped([]);
     setOpen(null);
-    return `Ymmärsin: ${got.words.join(', ')}.`;
+    return [`Ymmärsin: ${got.words.join(', ')}.`, ...got.notes].join(' ');
   };
   useAgentTool((text) => { const reply = propose(text); setHeard(reply); return reply.startsWith('Ymmärsin') ? `${reply} Ehdotus näkyy nyt sivulla käyttäjälle.` : reply; });
   const ask = (e: FormEvent<HTMLFormElement>) => {
@@ -76,6 +76,7 @@ export function Browse() {
     if (!input.value.trim()) return;
     const reply = propose(input.value);
     setHeard(reply);
+    window.scrollTo(0, 0);
     if (reply.startsWith('Ymmärsin')) { input.value = ''; input.blur(); }
   };
 
@@ -89,9 +90,18 @@ export function Browse() {
     ? wanted.seats < plan.people ? `${wanted.name} on liian pieni ${peopleWord(plan.people)}. ` : `${wanted.name} ei ole silloin vapaana. ` : '';
 
   const word = (part: Part, text: string) => (
-    <button type="button" className="word" aria-expanded={open === part} onClick={() => setOpen(open === part ? null : part)}>{text}</button>
+    <button type="button" id={`sana-${part}`} className="word" aria-expanded={open === part} onClick={() => setOpen(open === part ? null : part)}>{text}</button>
   );
-  const choice = (key: string, label: string, on: boolean, pick: () => void) => <button key={key} type="button" aria-pressed={on} onClick={pick}>{label}</button>;
+  /** Valinta sulkee vaihtoehdot, jotta varausnappi tulee heti näkyviin. Kohdistus palaa sanaan. */
+  const choice = (key: string, label: string, on: boolean, pick: () => void, stay = false) => (
+    <button key={key} type="button" aria-pressed={on} onClick={() => {
+      pick();
+      if (stay) return;
+      setOpen(null);
+      setTimeout(() => document.getElementById(`sana-${open}`)?.focus({ preventScroll: true }));
+    }}>{label}</button>
+  );
+  const biggest = Math.max(0, ...(all ?? []).map((b) => b.seats));
   const custom = plan.start !== null && !startChoices(new Date()).some((d) => d?.getTime() === plan.start!.getTime());
 
   return (
@@ -107,21 +117,25 @@ export function Browse() {
         <div className="choices" role="group" aria-label="Vaihda">
           {open === 'boat' && (Object.keys(PREFS) as Pref[]).filter((p) => p !== 'near' || me).map((p) => choice(p, PREFS[p], plan.pref === p, () => set({ pref: p })))}
           {open === 'start' && startChoices(new Date()).map((d) => choice(String(d?.getTime() ?? 0), startWord(d), d?.getTime() === plan.start?.getTime(), () => set({ start: d })))}
-          {open === 'start' && choice('custom', custom ? startWord(plan.start) : 'Muu aika', custom, () => set({ start: custom ? plan.start : new Date(nextHour().getTime() + 1_800_000) }))}
+          {open === 'start' && choice('custom', custom ? startWord(plan.start) : 'Muu aika', custom, () => set({ start: custom ? plan.start : new Date(nextHour().getTime() + 1_800_000) }), true)}
           {open === 'hours' && HOURS.map((h) => choice(String(h), duration(h), plan.hours === h, () => set({ hours: h })))}
           {open === 'people' && Array.from({ length: MAX_PEOPLE }, (_, i) => i + 1).map((n) => choice(String(n), String(n), plan.people === n, () => set({ people: n })))}
         </div>
       )}
       {open === 'start' && custom && <DateFields start={plan.start!} onChange={(d) => set({ start: d })} />}
 
+      {heard && <p className="hint" role="status">{heard}</p>}
       {error && <p className="error">{error.message}</p>}
+      {!boat && !open && biggest > 0 && (plan.people > biggest
+        ? <><p className="muted">Suurimpaan veneeseen mahtuu {biggest}. Isompi porukka tarvitsee useamman veneen.</p><button className="btn big" onClick={() => set({ people: biggest })}>Näytä {peopleWord(biggest)}</button></>
+        : <p className="muted">Vaihda aikaa, kestoa tai porukan kokoa napauttamalla sanoja.</p>)}
       {boat && (
         <>
           {!open && <p className="muted">
-            {missed && <b>{missed}</b>}{boat.place}{me && `, ${meters(distanceM(me, boat))} sinusta`}. Kunto {CONDITION[boat.condition]!.toLowerCase()}{boat.rating !== null && <>, <Stars value={boat.rating} /></>}.
+            {missed && <b>{missed}</b>}{boat.place}{me && `, ${meters(distanceM(me, boat))} sinusta`}. Kunto {CONDITION[boat.condition]!.toLowerCase()}{boat.lifeJackets >= plan.people && ', liivit mukana'}{boat.rating !== null && <>, <Stars value={boat.rating} /></>}.
             {advice.map((a) => ` ${a}`)}
           </p>}
-          <div className="actions main">
+          <div className={open ? 'actions' : 'actions main'}>
             <button className="btn primary big" disabled={busy} onClick={() => { change({ boatId: boat.id }); void book(plan); }}>{plan.start ? 'Varaa' : 'Varaa nyt'} · {euros(totalCents(boat, from, to))}</button>
             {ranked.length > 1 && <button className="btn big" onClick={() => { setSkipped(skipped.length + 1 >= ranked.length ? [] : [...skipped, boat.id]); change({ boatId: null }); setHeard(''); }}>Toinen vene</button>}
           </div>
@@ -135,7 +149,6 @@ export function Browse() {
           <button>Kerro</button>
         </form>
       )}
-      {heard && <p className="hint" role="status">{heard}</p>}
 
       {all && all.length > 0 && (
         <details>

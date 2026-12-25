@@ -162,11 +162,21 @@ function OnWater({ k, track, home, now, busy, act, contact, advice }: {
   const bring = atHome && open && <button className="btn" disabled={busy} onClick={() => act('return')}>Palauta vene</button>;
 
   if (lock.state !== lock.desiredState) return <Moment say={open ? 'Lukko avautuu…' : 'Lukko sulkeutuu…'} sub="" />;
+  const far = away === null ? 'Sijaintia ei saada juuri nyt.' : atHome ? `Takaisin viimeistään klo ${hm(ends)}.` : `Rantaan ${meters(away)}, noin ${Math.max(1, Math.round(need))} min.`;
+  const age = old ? ` Sijainti on vanha (${ago(lock.seenAt, now)}).` : '';
+  const seen = outside ? ' Omistaja näkee veneen sijainnin.' : dusk;
   if (!open) {
+    // Tauko ei saa peittää vaaraa eikä kiirettä.
+    const go = outside ? 'Olet alueen ulkopuolella.'
+      : now > ends ? `Olet myöhässä ${span(now - ends)}.`
+      : atHome ? ''
+      : spare < 0 ? `Lähde nyt. Myöhästyt noin ${Math.ceil(-spare)} min.`
+      : spare < 8 ? 'Lähde nyt kotiin.' : '';
+    const alarm = outside || now > ends || (!atHome && spare < 0);
     return (
-      <Moment say="Vene on lukossa tauon ajan." sub={`Takaisin kotirannassa viimeistään klo ${hm(ends)}.`}>
+      <Moment say={go || 'Vene on lukossa tauon ajan.'} alarm={alarm} sub={<>{go ? 'Vene on lukossa. ' : atHome ? '' : `Lähde viimeistään klo ${hm(turn)}. `}{far}{seen}{age}</>}>
         <HoldLock open={false} label="Avaa lukko" busy={busy} onDone={() => act('unlock')} />
-        {atHome && <button className="btn" disabled={busy} onClick={() => act('return')}>Palauta vene</button>}
+        <div className="actions">{atHome && <button className="btn" disabled={busy} onClick={() => act('return')}>Palauta vene</button>}{alarm && contact}</div>
       </Moment>
     );
   }
@@ -178,8 +188,6 @@ function OnWater({ k, track, home, now, busy, act, contact, advice }: {
       </Moment>
     );
   }
-  const far = away === null ? 'Sijaintia ei saada juuri nyt.' : away <= RETURN_RADIUS_M ? `Takaisin viimeistään klo ${hm(ends)}.` : `Rantaan ${meters(away)}, noin ${Math.max(1, Math.round(need))} min.`;
-  const age = old ? ` Sijainti on vanha (${ago(lock.seenAt, now)}).` : '';
   const say = outside ? 'Olet alueen ulkopuolella. Käänny takaisin.'
     : now > ends ? `Olet myöhässä ${span(now - ends)}. Tule rantaan.`
     : spare < 0 ? `Käänny nyt. Myöhästyt noin ${Math.ceil(-spare)} min.`
@@ -188,7 +196,7 @@ function OnWater({ k, track, home, now, busy, act, contact, advice }: {
     : `Käänny viimeistään klo ${hm(turn)}.`;
   const alarm = outside || spare < 0;
   return (
-    <Moment say={say} alarm={alarm} sub={<>{!been && advice ? `${advice} ` : ''}{far}{outside ? ' Omistaja näkee veneen sijainnin.' : dusk}{age}</>}>
+    <Moment say={say} alarm={alarm} sub={<>{!been && advice ? `${advice} ` : ''}{far}{seen}{age}</>}>
       <div className="actions">{pause}{bring}{alarm && contact}</div>
       {demo}
     </Moment>
