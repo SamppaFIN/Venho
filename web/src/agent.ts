@@ -18,7 +18,7 @@ export function useAgentTool(propose: (text: string) => string): void {
       description: 'Etsii vapaan soutuveneen Pyhäjärveltä Tampereelta ja näyttää ehdotuksen käyttäjälle. Ei tee varausta: käyttäjä vahvistaa sen itse sivulla.',
       inputSchema: {
         type: 'object',
-        properties: { toive: { type: 'string', description: 'Toive suomeksi: aika, kesto, montako henkeä ja esimerkiksi halpa. Esimerkki: huomenna klo 12 kahdeksi tunniksi neljälle' } },
+        properties: { toive: { type: 'string', description: 'Toive suomeksi: aika, kesto, montako henkeä, hintaraja ja esimerkiksi halpa. Esimerkki: huomenna klo 12 kahdeksi tunniksi neljälle' } },
         required: ['toive'],
       },
       execute: ({ toive }: { toive: string }) => latest.current(String(toive)),

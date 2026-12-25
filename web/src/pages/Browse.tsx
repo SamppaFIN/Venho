@@ -8,12 +8,12 @@ import { windAdvice, windAt } from '../../../shared/wind.ts';
 import { useAgentTool } from '../agent.ts';
 import { api, type Boat, type Booking } from '../api.ts';
 import { CONDITION, duration, euros, meters, STATUS } from '../format.ts';
-import { HOURS, hoursWord, MAX_PEOPLE, peopleWord, PREFS, rankBoats, startChoices, startWord, sunAdvice, understand, type Plan, type Pref } from '../plan.ts';
+import { HOURS, hoursWord, LIMITS, limitWord, MAX_PEOPLE, peopleWord, PREFS, rankBoats, startChoices, startWord, sunAdvice, understand, withinLimit, type Plan, type Pref } from '../plan.ts';
 import { useMyPlace, useScene } from '../shell.tsx';
 import { useBook, useMe, useNow, usePlan, useWind, windowOf } from '../state.tsx';
 import { BoatImage, DateFields, nextHour, Stars } from '../ui.tsx';
 
-type Part = 'boat' | 'start' | 'hours' | 'people';
+type Part = 'boat' | 'start' | 'hours' | 'people' | 'price';
 
 export function Browse() {
   const [plan, change] = usePlan();
@@ -49,13 +49,14 @@ export function Browse() {
   useScene(
     {
       boats: all?.filter((b) => b.seats >= plan.people) ?? [],
-      onSelect: (id) => { change({ boatId: id }); setOpen(null); setHeard(''); },
+      // Kartalta valittu vene kelpaa, vaikka se ylittäisi hintarajan.
+      onSelect: (id) => { const b = all?.find((x) => x.id === id); change({ boatId: id, ...(b && !withinLimit(b, plan) ? { max: null } : {}) }); setOpen(null); setHeard(''); },
       ...(boat ? {
         selectedId: boat.id, area: { lat: boat.homeLat, lng: boat.homeLng, radiusM: boat.radiusM }, ...(loop ? { route: loop.points } : {}),
         focus: { key: `plan-${boat.id}`, points: [{ lat: boat.homeLat, lng: boat.homeLng }], radiusM: boat.radiusM * 0.75 },
       } : {}),
     },
-    [all, plan.people, boat, loop],
+    [all, plan, boat, loop],
   );
 
   const set = (next: Partial<Plan>) => { change({ boatId: null, ...next }); setSkipped([]); setHeard(''); };
@@ -64,7 +65,7 @@ export function Browse() {
     if (got === 'past') return 'Se aika on jo mennyt. Kerro uusi lähtöaika.';
     if (!got) return 'En saanut tästä kiinni. Kerro esimerkiksi aika, kesto tai montako teitä on.';
     if (got.plan.pref === 'near' && !me) got.words.push('mutta tarvitsen sijaintisi: paina kartalta Oma sijainti');
-    change({ boatId: null, pref: '', ...got.plan });
+    change({ boatId: null, pref: '', max: null, ...got.plan });
     setSkipped([]);
     setOpen(null);
     return [`Ymmärsin: ${got.words.join(', ')}.`, ...got.notes].join(' ');
@@ -87,7 +88,8 @@ export function Browse() {
     sunAdvice(from, to),
   ].filter(Boolean) : [];
   const missed = wanted && boat && wanted.id !== boat.id
-    ? wanted.seats < plan.people ? `${wanted.name} on liian pieni ${peopleWord(plan.people)}. ` : `${wanted.name} ei ole silloin vapaana. ` : '';
+    ? wanted.seats < plan.people ? `${wanted.name} on liian pieni ${peopleWord(plan.people)}. `
+      : wanted.status === 'available' ? `${wanted.name} maksaa ${euros(totalCents(wanted, from, to))}. ` : `${wanted.name} ei ole silloin vapaana. ` : '';
 
   const word = (part: Part, text: string) => (
     <button type="button" id={`sana-${part}`} className="word" aria-expanded={open === part} onClick={() => setOpen(open === part ? null : part)}>{text}</button>
@@ -101,6 +103,8 @@ export function Browse() {
       setTimeout(() => document.getElementById(`sana-${open}`)?.focus({ preventScroll: true }));
     }}>{label}</button>
   );
+  const sentence = <>{word('start', startWord(plan.start))} {word('hours', hoursWord(plan.hours))} <span className="keep">{word('people', peopleWord(plan.people))}{plan.max ? ',' : '.'}</span>{plan.max && <> <span className="keep">{word('price', limitWord(plan.max))}.</span></>}</>;
+  const cheapest = !boat && plan.max ? rankBoats(all ?? [], { ...plan, max: null, pref: 'cheap' }, me)[0] : undefined;
   const biggest = Math.max(0, ...(all ?? []).map((b) => b.seats));
   const custom = plan.start !== null && !startChoices(new Date()).some((d) => d?.getTime() === plan.start!.getTime());
 
@@ -109,8 +113,8 @@ export function Browse() {
       <Ongoing />
       <h1 className="say" aria-live="polite">
         {isPending ? 'Katsotaan, mikä vene on vapaana…'
-          : boat ? <>{word('boat', boat.name)} on vapaana {word('start', startWord(plan.start))} {word('hours', hoursWord(plan.hours))} {word('people', peopleWord(plan.people))}.</>
-          : <>Yhtään venettä ei ole vapaana {word('start', startWord(plan.start))} {word('hours', hoursWord(plan.hours))} {word('people', peopleWord(plan.people))}.</>}
+          : boat ? <>{word('boat', boat.name)} on vapaana {sentence}</>
+          : <>Yhtään venettä ei ole vapaana {sentence}</>}
       </h1>
 
       {open && (
@@ -120,6 +124,8 @@ export function Browse() {
           {open === 'start' && choice('custom', custom ? startWord(plan.start) : 'Muu aika', custom, () => set({ start: custom ? plan.start : new Date(nextHour().getTime() + 1_800_000) }), true)}
           {open === 'hours' && HOURS.map((h) => choice(String(h), duration(h), plan.hours === h, () => set({ hours: h })))}
           {open === 'people' && Array.from({ length: MAX_PEOPLE }, (_, i) => i + 1).map((n) => choice(String(n), String(n), plan.people === n, () => set({ people: n })))}
+          {open === 'price' && choice('none', 'Ei hintarajaa', false, () => set({ max: null }))}
+          {open === 'price' && LIMITS.map((cents) => choice(String(cents), euros(cents), plan.max?.cents === cents && !plan.max.hourly && !plan.max.strict, () => set({ max: { cents, hourly: false, strict: false } })))}
         </div>
       )}
       {open === 'start' && custom && <DateFields start={plan.start!} onChange={(d) => set({ start: d })} />}
@@ -127,7 +133,8 @@ export function Browse() {
       {heard && <p className="hint" role="status">{heard}</p>}
       {error && <p className="error">{error.message}</p>}
       {!boat && !open && biggest > 0 && (plan.people > biggest
-        ? <><p className="muted">Suurimpaan veneeseen mahtuu {biggest}. Isompi porukka tarvitsee useamman veneen.</p><button className="btn big" onClick={() => set({ people: biggest })}>Näytä {peopleWord(biggest)}</button></>
+        ? <><p className="muted">Suurimpaan veneeseen mahtuu {biggest}. Isompi porukka tarvitsee useamman veneen.</p><div className="actions main"><button className="btn big" onClick={() => set({ people: biggest })}>Näytä {peopleWord(biggest)}</button></div></>
+        : cheapest ? <div className="actions main"><button className="btn big" onClick={() => set({ max: null, boatId: cheapest.id })}>Näytä halvin: {cheapest.name}, {euros(totalCents(cheapest, from, to))}</button></div>
         : <p className="muted">Vaihda aikaa, kestoa tai porukan kokoa napauttamalla sanoja.</p>)}
       {boat && (
         <>

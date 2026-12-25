@@ -32,9 +32,14 @@ test('vapaa teksti: aika, kesto, väki, toive ja paikka', () => {
     ['Tyynellä viideksi tunniksi', { boatId: 1, hours: 6 }],
     ['kolmelle Laukontorilta heti', { people: 3, boatId: 9, start: null }],
     ['ylihuomenna 3 henkeä 2 päivää', { start: '9.7. 12:00', people: 3, hours: 48 }],
-    ['huomenna klo 14 neljälle alle 5 euroa pelastusliivit lapsille', { start: '8.7. 14:00', people: 4, pref: 'cheap', notes: ['Hintarajaa en osaa vielä noudattaa.', 'Lasten liivien koot kannattaa varmistaa omistajalta.'] }],
-    ['alle 4,50 € tunti', { pref: 'cheap', notes: ['Hintarajaa en osaa vielä noudattaa.'] }],
-    ['alle viiden euron vene kahdelle', { people: 2, pref: 'cheap', notes: ['Hintarajaa en osaa vielä noudattaa.'] }],
+    ['huomenna klo 14 neljälle alle 5 euroa pelastusliivit lapsille', { start: '8.7. 14:00', people: 4, max: { cents: 500, hourly: false, strict: true }, notes: ['Lasten liivien koot kannattaa varmistaa omistajalta.'] }],
+    ['alle 4,50 € tunti', { max: { cents: 450, hourly: true, strict: true } }],
+    ['alle viiden euron vene kahdelle', { people: 2, max: { cents: 500, hourly: false, strict: true } }],
+    ['kahdelle max 20e huomenna', { start: '8.7. 12:00', people: 2, max: { cents: 2000, hourly: false, strict: false } }],
+    ['halpa vene kympillä', { pref: 'cheap', max: { cents: 1000, hourly: false, strict: false } }],
+    ['kolmelle enintään kymmenen euroa tunniksi', { people: 3, hours: 1, max: { cents: 1000, hourly: false, strict: false } }],
+    ['kolmelle huomenna tunniksi', { start: '8.7. 12:00', hours: 1, people: 3 }],
+    ['kahdelle yli 10 euroa', { people: 2, notes: ['Tätä en osannut huomioida: yli 10 euroa.'] }],
     ['liivit kaikille', {}],
     ['haluaisin veneen kahdelle sähkömoottorilla', { people: 2, notes: ['Tätä en osannut huomioida: sähkömoottorilla.'] }],
     ['Moi, me tarvitaan soutuvene huomenna klo 10 kolmelle kiitos!', { start: '8.7. 10:00', people: 3 }],
@@ -56,6 +61,10 @@ test('ehdotus: vain vapaat ja riittävän isot veneet, toive ratkaisee järjesty
   assert.equal(first({ pref: 'best' }), 'Tyyni');
   assert.equal(first({ pref: 'near' }, { lat: 61.4984, lng: 23.696 }), 'Kaisla');
   assert.equal(first({ people: 6 }), undefined);
+  const max = (cents: number, more = {}) => ({ max: { cents, hourly: false, strict: false, ...more } });
+  assert.equal(first(max(800)), 'Pikku-Masa', '2 h maksaa tasan 8 €');
+  assert.equal(first(max(800, { strict: true })), undefined, 'alle 8 € ei löydy');
+  assert.equal(first({ pref: 'best', ...max(900, { hourly: true }) }), 'Tyyni');
 });
 
 test('lähtöajat: eivät koskaan menneisyydessä', () => {

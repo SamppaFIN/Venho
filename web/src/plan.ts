@@ -2,12 +2,15 @@ import { distanceM, type LatLng } from '../../shared/geo.ts';
 import { totalCents } from '../../shared/pricing.ts';
 import { nextSunrise, nextSunset, sunUp } from '../../shared/sun.ts';
 import type { Boat } from './api.ts';
-import { day, time } from './format.ts';
+import { day, euros, time } from './format.ts';
 
 export type Pref = '' | 'cheap' | 'best' | 'near';
+/** Hintaraja koko reissulle tai tunnille. Tiukka tarkoittaa "alle", muuten "enintään". */
+export interface Limit { cents: number; hourly: boolean; strict: boolean }
 /** Reissu, jota käyttäjä suunnittelee. Tyhjä lähtöaika tarkoittaa "nyt". */
-export interface Plan { start: Date | null; hours: number; people: number; pref: Pref; boatId: number | null }
-export const FIRST_PLAN: Plan = { start: null, hours: 2, people: 2, pref: '', boatId: null };
+export interface Plan { start: Date | null; hours: number; people: number; pref: Pref; max: Limit | null; boatId: number | null }
+export const FIRST_PLAN: Plan = { start: null, hours: 2, people: 2, pref: '', max: null, boatId: null };
+export const LIMITS = [1000, 2000, 3000, 5000];
 
 export const PREFS: Record<Pref, string> = { '': 'Sopivin', cheap: 'Halvin', best: 'Paras kunto', near: 'Lähin' };
 export const HOURS = [1, 2, 3, 4, 6, 8, 24, 48, 72, 168];
@@ -21,6 +24,7 @@ const LONG: Record<number, string> = {
 };
 export const peopleWord = (n: number) => FOR[n] ?? `${n} hengelle`;
 export const hoursWord = (h: number) => LONG[h] ?? `${h} tunniksi`;
+export const limitWord = (m: Limit) => `${m.strict ? 'alle' : 'enintään'} ${euros(m.cents)}${m.hourly ? ' tunnilta' : ''}`;
 export function startWord(start: Date | null): string {
   if (!start) return 'nyt';
   const min = start.getMinutes();
@@ -46,6 +50,12 @@ export function startChoices(now: Date): (Date | null)[] {
 }
 
 // ---- Paras vene suunnitelmaan ----
+export function withinLimit(b: Boat, { start, hours, max }: Pick<Plan, 'start' | 'hours' | 'max'>): boolean {
+  if (!max) return true;
+  const from = start ?? new Date();
+  const cents = max.hourly ? b.hourlyCents : totalCents(b, from, new Date(from.getTime() + hours * 3_600_000));
+  return max.strict ? cents < max.cents : cents <= max.cents;
+}
 export function rankBoats(boats: Boat[], plan: Plan, me: LatLng | null): Boat[] {
   const from = plan.start ?? new Date();
   const cents = (b: Boat) => totalCents(b, from, new Date(from.getTime() + plan.hours * 3_600_000));
@@ -55,7 +65,7 @@ export function rankBoats(boats: Boat[], plan: Plan, me: LatLng | null): Boat[] 
     best: (b) => -b.condition * 1e6 + cents(b),
     near: (b) => (me ? distanceM(me, b) : 0),
   };
-  return boats.filter((b) => b.status === 'available' && b.seats >= plan.people).sort((a, b) => rank[plan.pref](a) - rank[plan.pref](b));
+  return boats.filter((b) => b.status === 'available' && b.seats >= plan.people && withinLimit(b, plan)).sort((a, b) => rank[plan.pref](a) - rank[plan.pref](b));
 }
 
 // ---- Vapaan tekstin tulkinta säännöillä. Teksti ei lähde laitteesta. ----
@@ -84,9 +94,10 @@ export function understand(text: string, boats: { id: number; name: string; plac
   const plan: Partial<Plan> = {};
   const words: string[] = [];
   const notes: string[] = [];
+  // Poistetun kohdan tilalle jää merkki, jotta sen eri puolilla olevat sanat eivät yhdisty ("kolmelle huomenna tunniksi").
   const eat = (re: RegExp) => {
     const m = re.exec(s);
-    if (m) s = `${s.slice(0, m.index)} ${s.slice(m.index + m[0].length)}`;
+    if (m) s = `${s.slice(0, m.index)} · ${s.slice(m.index + m[0].length)}`;
     return m;
   };
 
@@ -94,7 +105,7 @@ export function understand(text: string, boats: { id: number; name: string; plac
   if (boat) for (const stem of stems(boat)) eat(new RegExp(` ${stem}${W}`));
 
   if (/\s(?:eilen|eili[a-zåäö]*|toissapäiv[a-zåäö]*|viime)(?=\s)/.test(s)) return 'past';
-  const price = eat(new RegExp(`\\s(?:(?:alle|alta|max|maks${W}|enintään|korkeintaan)\\s+)?(?:\\d+(?:[.,]\\d+)?\\s*(?:€|e(?=\\s)|eur${W})|${NUM}\\s+eur${W})(?:\\s*/\\s*(?:h|t|tunti)|\\s+tun(?:ti|nilta|nissa))?(?=\\s)`));
+  const price = eat(new RegExp(`\\s(?:(alle|alta|max|maks${W}|enintään|korkeintaan|yli|vähintään)\\s+)?(?:(\\d+(?:[.,]\\d+)?)\\s*(?:€|e(?=\\s)|eur${W})|(kymp${W})|(?:(kymmene${W})|${NUM})\\s+eur${W})(\\s*/\\s*(?:h|t|tunti)|\\s+tun(?:ti|nilta|nissa))?(?=\\s)`));
   const children = /\s(?:laps|last)/.test(s);
   const vests = eat(new RegExp(`\\s[a-zåäö]*liiv${W}(?:\\s+(?:kaikille|lapsille|lapselle))?`));
 
@@ -153,12 +164,17 @@ export function understand(text: string, boats: { id: number; name: string; plac
   }
 
   const pref = ([['cheap', 'hal[pv]|edulli'], ['best', 'paras|parha|parem|hyvä|hieno|siisti'], ['near', 'lähi[nm]|lähe[li]']] as const).find(([, re]) => eat(new RegExp(`\\s(?:${re})${W}`)));
-  if (pref || price) { plan.pref = pref?.[0] ?? 'cheap'; words.push(PREFS[plan.pref].toLowerCase()); }
-  if (price) notes.push('Hintarajaa en osaa vielä noudattaa.');
+  if (pref) { plan.pref = pref[0]; words.push(PREFS[pref[0]].toLowerCase()); }
+  if (price && /^(yli|väh)/.test(price[1] ?? '')) notes.push(`Tätä en osannut huomioida: ${price[0].trim()}.`);
+  else if (price) {
+    const amount = price[2] ? Number(price[2].replace(',', '.')) : price[3] || price[4] ? 10 : num(price[5]!);
+    plan.max = { cents: Math.round(amount * 100), hourly: !!price[6], strict: /^al/.test(price[1] ?? '') };
+    words.push(limitWord(plan.max));
+  }
   if (vests) { words.push('liivit'); if (children) notes.push('Lasten liivien koot kannattaa varmistaa omistajalta.'); }
   if (boat) { plan.boatId = boat.id; words.push(boat.name); }
   if (!words.length) return null;
-  const rest = s.split(/\s+/).filter((w) => w && !FILLER.test(w));
+  const rest = s.split(/\s+/).filter((w) => w && w !== '·' && !FILLER.test(w));
   if (rest.length) notes.push(`Tätä en osannut huomioida: ${rest.join(' ')}.`);
   return { plan, words, notes };
 }

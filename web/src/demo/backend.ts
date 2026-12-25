@@ -26,7 +26,8 @@ export class DemoError extends Error {
 }
 const fail = (status: number, message: string): never => { throw new DemoError(status, message); };
 
-const KEY = 'venho-demo-1';
+/** Numero kasvaa, kun demoveneet muuttuvat, jotta vanha välilehti ei jää vanhoihin tietoihin. */
+const KEY = 'venho-demo-2';
 const store = typeof sessionStorage === 'undefined' ? null : sessionStorage;
 const iso = (t: number) => new Date(t).toISOString();
 const firstName = (id: number) => PEOPLE[id - 1]![1].split(' ')[0]!;

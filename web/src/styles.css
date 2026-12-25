@@ -179,6 +179,8 @@ input[type='file'] { max-width: 100%; }
 /* ---- Lause ---- */
 .say { font-size: clamp(1.625rem, 7.2vw, 2.125rem); line-height: 1.16; letter-spacing: -0.025em; text-wrap: pretty; }
 h1.alarm { padding: 0; background: none; color: var(--bad); font-weight: 750; }
+/* Välimerkki ei saa jäädä yksin seuraavan rivin alkuun. */
+.keep { white-space: nowrap; }
 .word { display: inline; padding: 0; border: 0; background: none; font: inherit; letter-spacing: inherit; color: var(--magenta); text-align: left; text-decoration: underline dashed 2px; text-underline-offset: 0.16em; cursor: pointer; }
 .word[aria-expanded='true'] { text-decoration: underline solid 4px; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; }
