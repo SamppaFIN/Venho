@@ -121,7 +121,7 @@ export function Browse() {
             {missed && <b>{missed}</b>}{boat.place}{me && `, ${meters(distanceM(me, boat))} sinusta`}. Kunto {CONDITION[boat.condition]!.toLowerCase()}{boat.rating !== null && <>, <Stars value={boat.rating} /></>}.
             {advice.map((a) => ` ${a}`)}
           </p>}
-          <div className="actions">
+          <div className="actions main">
             <button className="btn primary big" disabled={busy} onClick={() => { change({ boatId: boat.id }); void book(plan); }}>{plan.start ? 'Varaa' : 'Varaa nyt'} · {euros(totalCents(boat, from, to))}</button>
             {ranked.length > 1 && <button className="btn big" onClick={() => { setSkipped(skipped.length + 1 >= ranked.length ? [] : [...skipped, boat.id]); change({ boatId: null }); setHeard(''); }}>Toinen vene</button>}
           </div>

@@ -65,8 +65,8 @@ test('lähtöajat: eivät koskaan menneisyydessä', () => {
 test('valo: lasku kesken reissun, pimeä jo lähtiessä ja valoisa päivä', () => {
   const trip = (from: string, hours: number) => sunAdvice(new Date(from), new Date(new Date(from).getTime() + hours * 3_600_000));
   assert.match(trip('2027-07-10T21:30+03:00', 2), /^Aurinko laskee klo .*valo/);
-  assert.match(trip('2027-07-10T23:30+03:00', 2), /^Aurinko nousee vasta klo .*valo/);
-  assert.match(trip('2026-12-24T07:00+02:00', 2), /^Aurinko nousee vasta/);
+  assert.match(trip('2027-07-10T23:30+03:00', 2), /^Aurinko nousee klo .*valo/);
+  assert.match(trip('2026-12-24T07:00+02:00', 2), /^Aurinko nousee klo/);
   assert.equal(trip('2027-07-10T12:00+03:00', 2), '');
   assert.equal(trip('2027-07-10T21:30+03:00', 48), '');
 });

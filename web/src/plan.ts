@@ -32,9 +32,9 @@ export function startWord(start: Date | null): string {
 /** Mitä valosta pitää tietää ennen lähtöä. Usean päivän reissulla ei mitään. */
 export function sunAdvice(from: Date, to: Date): string {
   if (to.getTime() - from.getTime() >= 86_400_000) return '';
-  if (!sunUp(from)) { const rise = nextSunrise(from); return rise ? `Aurinko nousee vasta klo ${time(rise)}. Ota valo mukaan.` : 'Ota valo mukaan.'; }
+  if (!sunUp(from)) { const rise = nextSunrise(from); return rise ? `Aurinko nousee klo ${time(rise)}, ota valo.` : 'Ota valo mukaan.'; }
   const set = nextSunset(from);
-  return set && set < to ? `Aurinko laskee klo ${time(set)}. Ota valo mukaan.` : '';
+  return set && set < to ? `Aurinko laskee klo ${time(set)}, ota valo.` : '';
 }
 
 /** Valmiit lähtöajat: tämän päivän järkevät tunnit ja huominen. */

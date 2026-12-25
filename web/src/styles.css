@@ -91,7 +91,10 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .top a:focus-visible { outline-color: #fff; outline-offset: -4px; }
 .split { display: flex; flex-direction: column; }
 .map-area { order: -1; position: sticky; top: 0; height: 44dvh; flex: none; isolation: isolate; }
-@media (max-width: 859.98px) { .big .map-area { height: 46dvh; } .small .map-area { height: 24dvh; } .small .hold { width: 140px; height: 140px; } }
+@media (max-width: 859.98px) { .big .map-area { height: 46dvh; } .small .map-area, .split:has(.hold) .map-area { height: 24dvh; } .split .hold { width: 140px; height: 140px; }
+  /* Varausnappi pysyy näkyvissä alapalkin yläpuolella, vaikka teksti olisi pitkä. */
+  .actions.main { position: sticky; bottom: calc(var(--nav) + env(safe-area-inset-bottom)); z-index: 1; margin-block: -8px; padding-block: 8px; background: var(--bg); } }
+@media (max-width: 859.98px) and (max-height: 700px) { .split:not(.big, .small, :has(.hold)) .map-area { height: 38dvh; } }
 .map { height: 100%; background: var(--land); font: inherit; }
 .panel { position: relative; z-index: 2; background: var(--bg); border-top: 1px solid var(--ink); padding: 20px 16px calc(var(--nav) + env(safe-area-inset-bottom) + 28px); display: flex; flex-direction: column; gap: 14px; min-height: 56dvh; }
 .page { max-width: 720px; margin: 0 auto; padding: 24px 16px calc(var(--nav) + 40px); display: flex; flex-direction: column; gap: 16px; align-items: stretch; }
